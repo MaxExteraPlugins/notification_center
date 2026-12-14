@@ -3,6 +3,7 @@ package com.exteraplugins.nc;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.tgnet.ConnectionsManager;
@@ -12,6 +13,7 @@ import org.telegram.tgnet.TLRPC;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -54,7 +56,13 @@ public final class MentionStore {
 
     private static final Object lock = new Object();
     private static final Map<Integer, List<Item>> itemsByAccount = new HashMap<>();
-    private static final Map<String, MessageObject> objectCache = new HashMap<>();
+    private static final int OBJECT_CACHE_MAX = 800;
+    private static final Map<String, MessageObject> objectCache = new LinkedHashMap<String, MessageObject>(128, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, MessageObject> eldest) {
+            return size() > OBJECT_CACHE_MAX;
+        }
+    };
     private static final AtomicBoolean fetchingObjects = new AtomicBoolean(false);
     private static final List<Listener> listeners = new ArrayList<>();
     private static volatile DataListener dataListener;
@@ -195,9 +203,6 @@ public final class MentionStore {
 
     private static void putObject(int account, long dialogId, int msgId, MessageObject mo) {
         synchronized (objectCache) {
-            if (objectCache.size() > 800) {
-                objectCache.clear();
-            }
             objectCache.put(account + ":" + dialogId + ":" + msgId, mo);
         }
     }
@@ -224,7 +229,7 @@ public final class MentionStore {
                 msg.peer_id = peer;
             } else {
                 TLRPC.Chat chat = MessagesController.getInstance(account).getChat(-item.dialogId);
-                if (chat != null && chat.megagroup) {
+                if (ChatObject.isChannel(chat)) {
                     TLRPC.TL_peerChannel peer = new TLRPC.TL_peerChannel();
                     peer.channel_id = -item.dialogId;
                     msg.peer_id = peer;
@@ -290,13 +295,16 @@ public final class MentionStore {
                 TLObject request = null;
                 if (dialogId < 0) {
                     TLRPC.Chat chat = mc.getChat(-dialogId);
-                    TLRPC.InputChannel inputChannel = null;
-                    if (chat != null) {
-                        inputChannel = mc.getInputChannel(chat);
-                    }
-                    if (inputChannel != null) {
-                        TLRPC.TL_channels_getMessages req = new TLRPC.TL_channels_getMessages();
-                        req.channel = inputChannel;
+                    if (ChatObject.isChannel(chat)) {
+                        TLRPC.InputChannel inputChannel = mc.getInputChannel(chat);
+                        if (inputChannel != null) {
+                            TLRPC.TL_channels_getMessages req = new TLRPC.TL_channels_getMessages();
+                            req.channel = inputChannel;
+                            req.id.addAll(wantedIds);
+                            request = req;
+                        }
+                    } else {
+                        TLRPC.TL_messages_getMessages req = new TLRPC.TL_messages_getMessages();
                         req.id.addAll(wantedIds);
                         request = req;
                     }

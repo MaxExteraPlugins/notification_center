@@ -33,7 +33,7 @@ __id__ = "notification_center"
 __name__ = "Notification Center"
 __description__ = "Discord-style notification center: saves replies to your messages and mentions of you."
 __author__ = "@itNotMax - @MaxExteraPlugins"
-__version__ = "5.0.4"
+__version__ = "5.0.5"
 __icon__ = "MaxExteraPluginsStickers/10"
 __min_version__ = "12.10.6"
 __app_version__ = ">=12.5.1"
@@ -228,6 +228,7 @@ STRINGS = {
 }
 
 _lock = threading.Lock()
+_notif_cache = {}
 _expanded_dialogs = set()
 _expanded_archive_dialogs = set()
 
@@ -325,11 +326,26 @@ def _save_json(path, items):
 
 
 def _load_notifications(account):
-    return _load_json(_data_path(account))
+    if account in _notif_cache:
+        return list(_notif_cache[account])
+    data = _load_json(_data_path(account))
+    _notif_cache[account] = list(data)
+    return list(data)
 
 
 def _save_notifications(account, items):
+    _notif_cache[account] = list(items)
     _save_json(_data_path(account), items)
+
+
+def _replied_key(dialog_id, msg_id):
+    if dialog_id:
+        return f"{int(dialog_id)}:{int(msg_id)}"
+    return int(msg_id)
+
+
+def _is_replied(replied_set, dialog_id, msg_id):
+    return _replied_key(dialog_id, msg_id) in replied_set or int(msg_id) in replied_set
 
 
 def _load_archive(account):
@@ -390,7 +406,8 @@ def _run_archiving(account, auto_archive_enabled, auto_archive_replied_enabled):
             keep = []
             for n in notifs:
                 msg_id = n.get("msg_id", 0)
-                if msg_id in replied_set:
+                dialog_id = n.get("dialog_id", 0)
+                if _is_replied(replied_set, dialog_id, msg_id):
                     archive.insert(0, n)
                 else:
                     keep.append(n)
@@ -481,6 +498,7 @@ class ReactionSendHook:
             if args is None:
                 return
             msg_id = None
+            dialog_id = 0
             try:
                 arg_count = len(args)
             except:
@@ -497,6 +515,12 @@ class ReactionSendHook:
                         mid = arg.getId()
                         if mid and int(mid) != 0:
                             msg_id = int(mid)
+                            try:
+                                did = arg.getDialogId()
+                                if did:
+                                    dialog_id = int(did)
+                            except:
+                                pass
                             break
                     except:
                         pass
@@ -513,6 +537,7 @@ class ReactionSendHook:
                             mid = getattr(owner, "id", 0)
                             if mid and int(mid) != 0:
                                 msg_id = int(mid)
+                                dialog_id = self.plugin._get_dialog_id(owner)
                                 break
                     except:
                         pass
@@ -523,7 +548,7 @@ class ReactionSendHook:
             account = UserConfig.selectedAccount
             with _lock:
                 replied_set = _load_replied(account)
-                replied_set.add(msg_id)
+                replied_set.add(_replied_key(dialog_id, msg_id))
                 if len(replied_set) > 1000:
                     replied_list = list(replied_set)
                     replied_set = set(replied_list[-1000:])
@@ -700,12 +725,27 @@ class AuthorChannelHelper:
 
     def on_event(self, event_type):
         try:
+            if self._stopped or self.plugin.get_setting("was_subscribed", False):
+                return
             name = str(event_type).upper()
             if name.endswith("START") or name.endswith("RESUME"):
-                if self.is_subscribed() and not self.plugin.get_setting("was_subscribed", False):
-                    self.plugin.set_setting("was_subscribed", True)
-                    self._dismiss_active_dialog()
-                    self._notify_subscribed()
+                def _bg_check():
+                    try:
+                        if self._stopped or self.plugin.get_setting("was_subscribed", False):
+                            return
+                        if self.is_subscribed():
+                            def _ui_done():
+                                if self._stopped:
+                                    return
+                                self.plugin.set_setting("was_subscribed", True)
+                                self._dismiss_active_dialog()
+                                self._notify_subscribed()
+                            from android_utils import run_on_ui_thread
+                            run_on_ui_thread(_ui_done)
+                    except Exception:
+                        pass
+                from client_utils import run_on_queue, EXTERNAL_NETWORK_QUEUE
+                run_on_queue(_bg_check, EXTERNAL_NETWORK_QUEUE)
         except Exception:
             pass
 
@@ -730,19 +770,28 @@ class AuthorChannelHelper:
     def _load_remote_links_async(self):
         def worker():
             try:
-                import urllib.request, json
+                if self._stopped:
+                    return
+                import time, urllib.request, json
+                now = int(time.time())
+                last_ts = int(self.plugin.get_setting("remote_links_cache_ts", 0) or 0)
+                if now - last_ts < 21600 and self.plugin.get_setting("remote_links_cache", None):
+                    if not int(self.plugin.get_setting("resolved_channel_id", 0) or 0):
+                        links = self._get_links()
+                        self._resolve_channel_in_telegram(links.get("channel_username", "MaxExteraPlugins"))
+                    return
                 req = urllib.request.Request(self.CONFIG_URL, headers={"User-Agent": "MaxExteraPlugins"})
                 with urllib.request.urlopen(req, timeout=4) as resp:
-                    if resp.status == 200:
+                    if resp.status == 200 and not self._stopped:
                         data = json.loads(resp.read().decode("utf-8"))
                         if isinstance(data, dict):
                             self.plugin.set_setting("remote_links_cache", json.dumps(data))
+                            self.plugin.set_setting("remote_links_cache_ts", now)
                             self._resolve_channel_in_telegram(data.get("channel_username", "MaxExteraPlugins"))
             except Exception:
                 pass
-        import threading
-        t = threading.Thread(target=worker, daemon=True)
-        t.start()
+        from client_utils import run_on_queue, EXTERNAL_NETWORK_QUEUE
+        run_on_queue(worker, EXTERNAL_NETWORK_QUEUE)
 
     def _open_url(self, url: str, view=None):
         try:
@@ -765,30 +814,34 @@ class AuthorChannelHelper:
     def _resolve_channel_in_telegram(self, username: str):
         try:
             from org.telegram.messenger import UserConfig, MessagesController
-            from org.telegram.tgnet import TLRPC, ConnectionsManager, RequestDelegate
-            clean_user = username.lstrip("@")
+            from org.telegram.tgnet import TLRPC, ConnectionsManager
+            from client_utils import RequestCallback
+            clean_user = str(username or "").lstrip("@")
+            if not clean_user:
+                return
             acc = int(UserConfig.selectedAccount)
             mc = MessagesController.getInstance(acc)
             if not mc: return
             req = TLRPC.TL_contacts_resolveUsername()
             req.username = clean_user
             helper_ref = self
-            class Delegate(RequestDelegate):
-                def run(self, response, error):
-                    if error is None and response is not None:
-                        chats = getattr(response, "chats", None)
-                        if chats is not None and chats.size() > 0:
-                            for a in range(UserConfig.MAX_ACCOUNT_COUNT):
-                                try:
-                                    if UserConfig.getInstance(a).isClientActivated():
-                                        MessagesController.getInstance(a).putChats(chats, False)
-                                except Exception:
-                                    pass
-                            c = chats.get(0)
-                            cid = getattr(c, "id", 0)
-                            if cid > 0:
-                                helper_ref.plugin.set_setting("resolved_channel_id", int(cid))
-            ConnectionsManager.getInstance(acc).sendRequest(req, Delegate())
+            def _on_resolved(response, error):
+                try:
+                    if helper_ref._stopped or error is not None or response is None:
+                        return
+                    chats = getattr(response, "chats", None)
+                    if chats is not None and chats.size() > 0:
+                        try:
+                            MessagesController.getInstance(acc).putChats(chats, False)
+                        except Exception:
+                            pass
+                        c = chats.get(0)
+                        cid = getattr(c, "id", 0)
+                        if cid > 0:
+                            helper_ref.plugin.set_setting("resolved_channel_id", int(cid))
+                except Exception:
+                    pass
+            ConnectionsManager.getInstance(acc).sendRequest(req, RequestCallback(_on_resolved, acc))
         except Exception:
             pass
 
@@ -844,7 +897,7 @@ class AuthorChannelHelper:
                             d_chan = getattr(mc, "dialogsChannelsOnly", None)
                             if d_chan is not None and d_chan.size() > 0:
                                 dialog_lists.append(d_chan)
-                            d_all = getattr(mc, "allDialogs", None)
+                            d_all = mc.getAllDialogs() if hasattr(mc, "getAllDialogs") else getattr(mc, "allDialogs", None)
                             if d_all is not None and d_all.size() > 0:
                                 dialog_lists.append(d_all)
 
@@ -907,25 +960,7 @@ class AuthorChannelHelper:
                                     except Exception:
                                         pass
 
-                                try:
-                                    cur = db.queryFinalized("SELECT uid, name FROM chats WHERE LOWER(name) LIKE ?", ["%" + target + "%"])
-                                    if cur is not None:
-                                        while cur.next():
-                                            c_id = cur.longValue(0)
-                                            if c_id > 0:
-                                                if not saved_cid:
-                                                    saved_cid = int(c_id)
-                                                    self.plugin.set_setting("resolved_channel_id", saved_cid)
-                                                cur_d = db.queryFinalized("SELECT did FROM dialogs WHERE did = ?", [JLong(-c_id)])
-                                                if cur_d is not None:
-                                                    in_dlg = bool(cur_d.next())
-                                                    cur_d.dispose()
-                                                    if in_dlg:
-                                                        cur.dispose()
-                                                        return True
-                                        cur.dispose()
-                                except Exception:
-                                    pass
+                                pass
                         except Exception:
                             pass
                 except Exception:
@@ -1006,26 +1041,8 @@ class AuthorChannelHelper:
             res.extend(author_items)
             res.append(Divider())
 
-        cleaned_items = []
         if original_items:
-            skipping_info = False
-            for item in original_items:
-                item_cls = type(item).__name__
-                if item_cls == "Header":
-                    txt = str(getattr(item, "text", "") or getattr(item, "title", "") or "").lower()
-                    if "информ" in txt or "inform" in txt:
-                        skipping_info = True
-                        continue
-                    else:
-                        skipping_info = False
-                elif skipping_info and item_cls == "Divider":
-                    skipping_info = False
-                    continue
-
-                if not skipping_info:
-                    cleaned_items.append(item)
-
-        res.extend(cleaned_items)
+            res.extend(original_items)
         return res
 
     def _dismiss_active_dialog(self):
@@ -1039,7 +1056,8 @@ class AuthorChannelHelper:
     def _is_dialog_active(self) -> bool:
         try:
             if self._active_dialog is not None:
-                return bool(self._active_dialog.isShowing())
+                dlg = self._active_dialog.get_dialog() if hasattr(self._active_dialog, "get_dialog") else self._active_dialog
+                return bool(dlg is not None and dlg.isShowing())
         except Exception:
             pass
         return False
@@ -1054,7 +1072,7 @@ class AuthorChannelHelper:
     def _check_initial_subscription_flow(self):
         def flow():
             try:
-                if self.plugin.get_setting("never_show_sub_prompt", False):
+                if self._stopped or self.plugin.get_setting("never_show_sub_prompt", False):
                     return
 
                 current_ver = str(getattr(self.plugin, "__version__", globals().get("__version__", "1.0.0")) or "1.0.0")
@@ -1069,11 +1087,12 @@ class AuthorChannelHelper:
                     self.plugin.set_setting("was_subscribed", True)
                     return
 
-                self._show_subscription_prompt(current_ver)
+                if not self._stopped:
+                    self._show_subscription_prompt(current_ver)
             except Exception:
                 pass
-        from android_utils import run_on_ui_thread
-        run_on_ui_thread(flow, 1500)
+        from client_utils import run_on_queue, EXTERNAL_NETWORK_QUEUE
+        run_on_queue(flow, EXTERNAL_NETWORK_QUEUE, 1500)
 
     def _create_card_content(self, act, title_text, message_text):
         try:
@@ -1081,7 +1100,6 @@ class AuthorChannelHelper:
             from android.view import Gravity
             from org.telegram.messenger import AndroidUtilities
             from org.telegram.ui.ActionBar import Theme
-            from client_utils import create_sticker_drawable
 
             dp = AndroidUtilities.dp
 
@@ -1093,7 +1111,10 @@ class AuthorChannelHelper:
             sticker_drawable = None
             if self.icon_sticker:
                 try:
-                    sticker_drawable = create_sticker_drawable(self.icon_sticker, dp(120), dp(120))
+                    import client_utils as _cu
+                    _csd_fn = getattr(_cu, "create_sticker_drawable", None)
+                    if callable(_csd_fn):
+                        sticker_drawable = _csd_fn(self.icon_sticker, dp(120), dp(120))
                 except Exception:
                     pass
 
@@ -1134,7 +1155,7 @@ class AuthorChannelHelper:
     def _show_subscription_prompt(self, current_ver: str):
         def show():
             try:
-                if self._is_dialog_active(): return
+                if self._stopped or self._is_dialog_active(): return
                 from client_utils import get_last_fragment
                 frag = get_last_fragment()
                 if not frag: return
@@ -1203,6 +1224,7 @@ class NotificationCenterPlugin(BasePlugin):
         self._sliding_open = False
         self._injected_btn = None
         self._home_fragment_ref = None
+        self._unloaded = False
         self.PillRegistry = find_class("com.exteragram.messenger.pillstack.core.PillRegistry")
         self.PillInfo = find_class("com.exteragram.messenger.pillstack.core.PillRegistry$PillInfo")
         self.PillCreator = find_class("com.exteragram.messenger.pillstack.core.PillRegistry$PillCreator")
@@ -1268,6 +1290,7 @@ class NotificationCenterPlugin(BasePlugin):
             return self._t("days_ago").format(int(diff // 86400))
 
     def on_plugin_load(self):
+        self._unloaded = False
         self._author_helper = AuthorChannelHelper(self, icon_sticker=globals().get("__icon__", "MaxExteraPluginsStickers/1"))
         self._author_helper.on_load()
         self._load_dex()
@@ -1426,18 +1449,6 @@ class NotificationCenterPlugin(BasePlugin):
                     break
         except:
             pass
-        try:
-            nc_cls = find_class("org.telegram.messenger.NotificationsController")
-            if nc_cls is None:
-                return
-            hook = ProcessNewMessagesHook(self)
-            for m in nc_cls.getClass().getMethods():
-                if m.getName() == "processNewMessages":
-                    m.setAccessible(True)
-                    self.hook_method(m, hook)
-                    break
-        except:
-            pass
 
     def _hook_send_message(self):
         send_hook = ChatActivitySendHook(self)
@@ -1445,7 +1456,7 @@ class NotificationCenterPlugin(BasePlugin):
         try:
             chat_activity_cls = find_class("org.telegram.ui.ChatActivity")
             if chat_activity_cls is not None:
-                for name in ["sendMessage", "sendSticker", "sendMedia"]:
+                for name in ["sendMedia"]:
                     try:
                         self.hook_all_methods(chat_activity_cls, name, send_hook)
                     except:
@@ -1479,29 +1490,24 @@ class NotificationCenterPlugin(BasePlugin):
             enter_view_cls = find_class("org.telegram.ui.Components.ChatActivityEnterView")
             if enter_view_cls is not None:
                 ev_hook = EnterViewSendHook(self)
-                for name in ["onSendButtonPressed", "sendMessage"]:
-                    try:
-                        self.hook_all_methods(enter_view_cls, name, ev_hook)
-                    except:
-                        pass
+                try:
+                    self.hook_all_methods(enter_view_cls, "sendMessage", ev_hook)
+                except:
+                    pass
         except:
             pass
 
     def _hook_reactions(self):
         hook = ReactionSendHook(self)
-        for class_name in [
-            "org.telegram.messenger.SendMessagesHelper",
-            "org.telegram.messenger.MessagesController",
-        ]:
-            try:
-                cls = find_class(class_name)
-                if cls is not None:
-                    try:
-                        self.hook_all_methods(cls, "sendReaction", hook)
-                    except:
-                        pass
-            except:
-                pass
+        try:
+            cls = find_class("org.telegram.messenger.SendMessagesHelper")
+            if cls is not None:
+                try:
+                    self.hook_all_methods(cls, "sendReaction", hook)
+                except:
+                    pass
+        except:
+            pass
         try:
             chat_cls = find_class("org.telegram.ui.ChatActivity")
             if chat_cls is not None:
@@ -1553,10 +1559,25 @@ class NotificationCenterPlugin(BasePlugin):
             if msg_id is None or msg_id == 0:
                 return
 
+            dialog_id = 0
+            try:
+                did = replying_msg.getDialogId()
+                if did:
+                    dialog_id = int(did)
+            except:
+                pass
+            if dialog_id == 0:
+                try:
+                    did = chat_activity.getDialogId()
+                    if did:
+                        dialog_id = int(did)
+                except:
+                    pass
+
             account = UserConfig.selectedAccount
             with _lock:
                 replied_set = _load_replied(account)
-                replied_set.add(int(msg_id))
+                replied_set.add(_replied_key(dialog_id, msg_id))
                 if len(replied_set) > 1000:
                     replied_list = list(replied_set)
                     replied_set = set(replied_list[-1000:])
@@ -1572,15 +1593,18 @@ class NotificationCenterPlugin(BasePlugin):
             pass
 
     def on_plugin_unload(self):
+        self._unloaded = True
         if hasattr(self, "_author_helper"):
             self._author_helper.on_unload()
         self._remove_nav_tab()
+        self._remove_actionbar_icon()
         if self._bridge is not None:
             self._bridge.unload()
             self._bridge = None
             self._dex_listener = None
         self._injected_btn = None
         self._home_fragment_ref = None
+        self._active_pills.clear()
 
     def _pill_supported(self):
         try:
@@ -1691,9 +1715,20 @@ class NotificationCenterPlugin(BasePlugin):
 
         self._pill_hooks_installed = True
 
+    def _get_active_pills(self):
+        try:
+            return self.PillStackConfig.getActivePills()
+        except:
+            try:
+                return self.PillStackConfig.activePills
+            except:
+                return None
+
     def _ensure_nc_pill_visible(self):
         try:
-            active = self.PillStackConfig.activePills
+            active = self._get_active_pills()
+            if active is None:
+                return
             for i in range(active.size()):
                 if int(active.get(i)) == NC_PILL_ID:
                     return
@@ -1742,14 +1777,14 @@ class NotificationCenterPlugin(BasePlugin):
             if class_name != "org.telegram.ui.DialogsActivity":
                 return False
             try:
-                folder_id = int(fragment.folderId)
-                if folder_id != 0:
+                folder_id = get_private_field(fragment, "folderId")
+                if folder_id is not None and int(folder_id) != 0:
                     return False
             except:
                 pass
             try:
-                only_select = bool(fragment.onlySelect)
-                if only_select:
+                only_select = get_private_field(fragment, "onlySelect")
+                if only_select is not None and bool(only_select):
                     return False
             except:
                 pass
@@ -1786,6 +1821,9 @@ class NotificationCenterPlugin(BasePlugin):
         plugin = self
 
         def watch():
+            if getattr(plugin, "_unloaded", False):
+                plugin._sliding_open = False
+                return
             frag = plugin._home_fragment_ref
             if frag is None:
                 plugin._sliding_open = False
@@ -1844,10 +1882,34 @@ class NotificationCenterPlugin(BasePlugin):
         except:
             return False
 
+    def _remove_actionbar_icon(self):
+        btn = self._injected_btn
+        self._injected_btn = None
+        if btn is None:
+            return
+
+        def do_remove():
+            try:
+                parent = btn.getParent()
+                if parent is not None:
+                    parent.removeView(btn)
+            except:
+                pass
+
+        run_on_ui_thread(do_remove)
+
+    def _on_actionbar_toggle(self, enabled):
+        if enabled:
+            self._inject_icon_now()
+        else:
+            self._remove_actionbar_icon()
+
     def _inject_icon_now(self):
         plugin = self
 
         def do_inject():
+            if getattr(plugin, "_unloaded", False):
+                return
             try:
                 fragment = get_last_fragment()
                 if fragment is None:
@@ -1863,10 +1925,12 @@ class NotificationCenterPlugin(BasePlugin):
     # ---- bottom navigation bar button ----
 
     def _inject_nav_button_now(self, attempt=0):
-        if attempt > 25:
+        if getattr(self, "_unloaded", False) or attempt > 25:
             return
 
         def try_inject():
+            if getattr(self, "_unloaded", False):
+                return
             fragment = None
             try:
                 fragment = get_last_fragment()
@@ -2290,13 +2354,13 @@ class NotificationCenterPlugin(BasePlugin):
         with _lock:
             if is_archive:
                 data = _load_archive(account)
-                data = [n for n in data if n.get("msg_id") != msg_id]
+                data = [n for n in data if not (n.get("msg_id") == msg_id and n.get("dialog_id") == dialog_id)]
                 _save_archive(account, data)
                 if not any(n.get("dialog_id") == dialog_id for n in data):
                     _expanded_archive_dialogs.discard(int(dialog_id))
             else:
                 data = _load_notifications(account)
-                data = [n for n in data if n.get("msg_id") != msg_id]
+                data = [n for n in data if not (n.get("msg_id") == msg_id and n.get("dialog_id") == dialog_id)]
                 _save_notifications(account, data)
                 if not any(n.get("dialog_id") == dialog_id for n in data):
                     _expanded_dialogs.discard(int(dialog_id))
@@ -2634,8 +2698,8 @@ class NotificationCenterPlugin(BasePlugin):
 
         with _lock:
             notifs = _load_notifications(account)
-            existing_ids = {n.get("msg_id") for n in notifs}
-            if msg_id not in existing_ids:
+            existing_keys = {(int(n.get("dialog_id", 0)), int(n.get("msg_id", 0))) for n in notifs}
+            if (int(dialog_id), int(msg_id)) not in existing_keys:
                 notifs.insert(0, notif)
                 if len(notifs) > 500:
                     notifs = notifs[:500]
@@ -2695,7 +2759,7 @@ class NotificationCenterPlugin(BasePlugin):
                 text=self._t("side_menu"),
                 default=True,
                 subtext=self._t("side_menu_sub"),
-                icon="msg_menu",
+                icon="msg_list",
                 on_change=self._on_drawer_toggle,
             ),
             Switch(
@@ -2703,7 +2767,8 @@ class NotificationCenterPlugin(BasePlugin):
                 text=self._t("main_screen"),
                 default=False,
                 subtext=self._t("main_screen_sub"),
-                icon="msg_header",
+                icon="msg_pin",
+                on_change=self._on_actionbar_toggle,
             ),
             Divider(),
             Header(text=self._t("header_navbar")),
@@ -2712,7 +2777,7 @@ class NotificationCenterPlugin(BasePlugin):
                 text=self._t("nav_button"),
                 default=True,
                 subtext=self._t("nav_button_sub"),
-                icon="msg_header",
+                icon="msg_pin",
                 on_change=self._on_navbar_toggle,
             ),
             Switch(
@@ -2737,7 +2802,7 @@ class NotificationCenterPlugin(BasePlugin):
                 text=self._t("archive_replied"),
                 default=False,
                 subtext=self._t("archive_replied_sub"),
-                icon="msg_reply",
+                icon="msg_forward",
             ),
             Divider(),
             Header(text=self._t("header_clearing")),
@@ -2772,6 +2837,20 @@ class NotificationCenterPlugin(BasePlugin):
             self._register_nc_pill()
         else:
             self._pill_registered = False
+            try:
+                active = self._get_active_pills()
+                if active is not None:
+                    changed = False
+                    for i in range(active.size() - 1, -1, -1):
+                        if int(active.get(i)) == NC_PILL_ID:
+                            active.remove(i)
+                            changed = True
+                    if changed:
+                        self.PillStackConfig.savePillsLayout()
+                        run_on_ui_thread(self.PillStackConfig.notifySettingsChanged)
+            except:
+                pass
+            self._active_pills.clear()
 
 # __DEX_BEGIN__
 # PLACEHOLDER

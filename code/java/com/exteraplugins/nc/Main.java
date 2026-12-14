@@ -25,6 +25,7 @@ public class Main {
     }
 
     public static void unload() {
+        MentionStore.setDataListener(null);
     }
 
     /** {"confirm_clear": bool} */
