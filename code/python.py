@@ -33,7 +33,7 @@ __id__ = "notification_center"
 __name__ = "Notification Center"
 __description__ = "Discord-style notification center: saves replies to your messages and mentions of you."
 __author__ = "@itNotMax - @MaxExteraPlugins"
-__version__ = "5.0.5"
+__version__ = "5.1.0"
 __icon__ = "MaxExteraPluginsStickers/10"
 __min_version__ = "12.10.6"
 __app_version__ = ">=12.5.1"
@@ -271,6 +271,210 @@ def _safe_alpha_color(color_val, alpha):
         return jint(int(c))
     except:
         return jint(0x1A000000)
+
+
+# ============================================================
+# Material Design 3 (M3 / Material You) Pure-Python UI Helpers
+# (Zero calls to Java Color.red/green/blue/rgb for Chaquopy safety)
+# ============================================================
+
+def _m3_i32(val):
+    v = int(val) & 0xFFFFFFFF
+    return jint(v - 0x100000000 if v >= 0x80000000 else v)
+
+
+def _m3_with_alpha(color_int, alpha_byte):
+    return _m3_i32(((int(alpha_byte) & 0xFF) << 24) | (int(color_int) & 0x00FFFFFF))
+
+
+def _m3_blend(c1, c2, ratio):
+    c1 = int(c1) & 0xFFFFFFFF
+    c2 = int(c2) & 0xFFFFFFFF
+    inv = 1.0 - float(ratio)
+    r1, g1, b1 = (c1 >> 16) & 0xFF, (c1 >> 8) & 0xFF, c1 & 0xFF
+    r2, g2, b2 = (c2 >> 16) & 0xFF, (c2 >> 8) & 0xFF, c2 & 0xFF
+    r = max(0, min(255, int(r1 * inv + r2 * ratio)))
+    g = max(0, min(255, int(g1 * inv + g2 * ratio)))
+    b = max(0, min(255, int(b1 * inv + b2 * ratio)))
+    return _m3_i32(0xFF000000 | (r << 16) | (g << 8) | b)
+
+
+class _M3Palette:
+    @staticmethod
+    def _sys_color(ctx, name, fallback):
+        try:
+            Build = jclass("android.os.Build")
+            if ctx is not None and int(Build.VERSION.SDK_INT) >= 31:
+                res_id = int(ctx.getResources().getIdentifier(name, "color", "android"))
+                if res_id != 0:
+                    return _m3_i32(ctx.getColor(res_id))
+        except Exception:
+            pass
+        return _m3_i32(fallback)
+
+    @classmethod
+    def resolve(cls, ctx=None):
+        is_dark = False
+        try:
+            is_dark = bool(Theme.isCurrentThemeDark())
+        except Exception:
+            pass
+        return cls(ctx, is_dark)
+
+    def __init__(self, ctx, is_dark):
+        self.dark = bool(is_dark)
+        if self.dark:
+            n900 = self._sys_color(ctx, "system_neutral1_900", 0xFF191C20)
+            n800 = self._sys_color(ctx, "system_neutral1_800", 0xFF2E3135)
+            n1000 = self._sys_color(ctx, "system_neutral1_1000", 0xFF0C0E12)
+            n100 = self._sys_color(ctx, "system_neutral1_100", 0xFFE2E2E9)
+            nv200 = self._sys_color(ctx, "system_neutral2_200", 0xFFC4C6D0)
+            nv400 = self._sys_color(ctx, "system_neutral2_400", 0xFF8E9099)
+            nv700 = self._sys_color(ctx, "system_neutral2_700", 0xFF44474F)
+
+            self.surface = _m3_blend(n900, n1000, 0.55)
+            self.surfaceContainerLow = _m3_blend(n900, n1000, 0.25)
+            self.surfaceContainer = n900
+            self.surfaceContainerHigh = _m3_blend(n900, n800, 0.45)
+            self.surfaceContainerHighest = _m3_blend(n900, n800, 0.85)
+
+            self.primary = self._sys_color(ctx, "system_accent1_200", 0xFFB0C6FF)
+            self.onPrimary = self._sys_color(ctx, "system_accent1_800", 0xFF002D6E)
+            self.primaryContainer = self._sys_color(ctx, "system_accent1_700", 0xFF28437F)
+            self.onPrimaryContainer = self._sys_color(ctx, "system_accent1_100", 0xFFD9E2FF)
+
+            self.secondaryContainer = self._sys_color(ctx, "system_accent2_700", 0xFF3E4759)
+            self.onSecondaryContainer = self._sys_color(ctx, "system_accent2_100", 0xFFDAE2F9)
+
+            self.onSurface = n100
+            self.onSurfaceVariant = nv200
+            self.outline = nv400
+            self.outlineVariant = nv700
+
+            self.errorFg = _m3_i32(0xFFFF8982)
+            self.errorBg = _m3_i32(0x33EF4444)
+            self.errorSolid = _m3_i32(0xFFFF6E68)
+            self.onErrorSolid = _m3_i32(0xFF410002)
+        else:
+            n10 = self._sys_color(ctx, "system_neutral1_10", 0xFFFBFBFF)
+            n50 = self._sys_color(ctx, "system_neutral1_50", 0xFFF0F1F8)
+            n100 = self._sys_color(ctx, "system_neutral1_100", 0xFFE3E5EE)
+            n900 = self._sys_color(ctx, "system_neutral1_900", 0xFF1A1B20)
+            nv700 = self._sys_color(ctx, "system_neutral2_700", 0xFF45464F)
+            nv500 = self._sys_color(ctx, "system_neutral2_500", 0xFF757780)
+            nv200 = self._sys_color(ctx, "system_neutral2_200", 0xFFC5C6D0)
+
+            self.surface = _m3_blend(n10, n50, 0.25)
+            self.surfaceContainerLow = _m3_blend(n10, n50, 0.55)
+            self.surfaceContainer = n50
+            self.surfaceContainerHigh = _m3_blend(n50, n100, 0.50)
+            self.surfaceContainerHighest = n100
+
+            self.primary = self._sys_color(ctx, "system_accent1_600", 0xFF3E5AA9)
+            self.onPrimary = _m3_i32(0xFFFFFFFF)
+            self.primaryContainer = self._sys_color(ctx, "system_accent1_100", 0xFFD9E2FF)
+            self.onPrimaryContainer = self._sys_color(ctx, "system_accent1_900", 0xFF001945)
+
+            self.secondaryContainer = self._sys_color(ctx, "system_accent2_100", 0xFFDAE2F9)
+            self.onSecondaryContainer = self._sys_color(ctx, "system_accent2_900", 0xFF131C2B)
+
+            self.onSurface = n900
+            self.onSurfaceVariant = nv700
+            self.outline = nv500
+            self.outlineVariant = nv200
+
+            self.errorFg = _m3_i32(0xFFB3261E)
+            self.errorBg = _m3_i32(0x22DC2626)
+            self.errorSolid = _m3_i32(0xFFB3261E)
+            self.onErrorSolid = _m3_i32(0xFFFFFFFF)
+
+        self.rippleOnSurface = _m3_with_alpha(self.onSurface, 0x1A)
+        self.rippleOnPrimary = _m3_with_alpha(self.onPrimary, 0x26)
+        self.rippleOnContainer = _m3_with_alpha(self.onPrimaryContainer, 0x1F)
+        self.rippleOnError = _m3_with_alpha(self.errorFg, 0x26)
+
+
+def _m3_shape(bg_color, top_dp, bot_dp=None, stroke_color=0):
+    if bot_dp is None:
+        bot_dp = top_dp
+    GradientDrawable = jclass("android.graphics.drawable.GradientDrawable")
+    t_r = float(AndroidUtilities.dp(float(top_dp)))
+    b_r = float(AndroidUtilities.dp(float(bot_dp)))
+    gd = GradientDrawable()
+    gd.setColor(_m3_i32(bg_color))
+    gd.setCornerRadii([t_r, t_r, t_r, t_r, b_r, b_r, b_r, b_r])
+    if stroke_color:
+        gd.setStroke(AndroidUtilities.dp(1), _m3_i32(stroke_color))
+    return gd
+
+
+def _m3_ripple(bg_color, ripple_color, top_dp, bot_dp=None, stroke_color=0):
+    if bot_dp is None:
+        bot_dp = top_dp
+    try:
+        RippleDrawable = jclass("android.graphics.drawable.RippleDrawable")
+        ColorStateList = jclass("android.content.res.ColorStateList")
+        content = _m3_shape(bg_color, top_dp, bot_dp, stroke_color)
+        mask = _m3_shape(0xFFFFFFFF, top_dp, bot_dp, 0)
+        return RippleDrawable(ColorStateList.valueOf(_m3_i32(ripple_color)), content, mask)
+    except Exception:
+        return _m3_shape(bg_color, top_dp, bot_dp, stroke_color)
+
+
+def _m3_haptic(view):
+    try:
+        if view is not None:
+            HFC = jclass("android.view.HapticFeedbackConstants")
+            view.performHapticFeedback(HFC.KEYBOARD_TAP)
+    except Exception:
+        pass
+
+
+def _m3_nav_bottom():
+    try:
+        return int(AndroidUtilities.navigationBarHeight)
+    except Exception:
+        return 0
+
+
+def _m3_capsule_button(context, text, bg_color, fg_color, ripple_color, on_click, stroke_color=0, pad_h=18, pad_v=10, text_size=14):
+    btn = TextView(context)
+    btn.setText(text)
+    btn.setAllCaps(False)
+    btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, float(text_size))
+    btn.setTypeface(Typeface.DEFAULT_BOLD)
+    btn.setTextColor(_m3_i32(fg_color))
+    btn.setGravity(Gravity.CENTER)
+    btn.setSingleLine(True)
+    btn.setPadding(
+        AndroidUtilities.dp(pad_h),
+        AndroidUtilities.dp(pad_v),
+        AndroidUtilities.dp(pad_h),
+        AndroidUtilities.dp(pad_v),
+    )
+    btn.setBackground(_m3_ripple(bg_color, ripple_color, 999, 999, stroke_color))
+    btn.setClickable(True)
+    btn.setFocusable(True)
+
+    def _wrapped(v):
+        _m3_haptic(v)
+        if on_click is not None:
+            on_click(v)
+
+    btn.setOnClickListener(OnClickListener(_wrapped))
+    return btn
+
+
+def _m3_make_dialog_transparent(builder_or_dialog):
+    try:
+        dlg = builder_or_dialog.get_dialog() if hasattr(builder_or_dialog, "get_dialog") else getattr(builder_or_dialog, "_dialog", builder_or_dialog)
+        if dlg is not None:
+            win = dlg.getWindow()
+            if win is not None:
+                ColorDrawable = jclass("android.graphics.drawable.ColorDrawable")
+                win.setBackgroundDrawable(ColorDrawable(_m3_i32(0)))
+    except Exception:
+        pass
 
 
 def _has_sliding_fragment(fragment):
@@ -1094,19 +1298,20 @@ class AuthorChannelHelper:
         from client_utils import run_on_queue, EXTERNAL_NETWORK_QUEUE
         run_on_queue(flow, EXTERNAL_NETWORK_QUEUE, 1500)
 
-    def _create_card_content(self, act, title_text, message_text):
+    def _create_card_content(self, act, title_text, message_text, pal=None):
         try:
             from android.widget import LinearLayout, TextView, ImageView
             from android.view import Gravity
             from org.telegram.messenger import AndroidUtilities
-            from org.telegram.ui.ActionBar import Theme
 
             dp = AndroidUtilities.dp
+            if pal is None:
+                pal = _M3Palette.resolve(act)
 
             layout = LinearLayout(act)
             layout.setOrientation(LinearLayout.VERTICAL)
             layout.setGravity(Gravity.CENTER_HORIZONTAL)
-            layout.setPadding(dp(24), dp(20), dp(24), dp(10))
+            layout.setPadding(dp(24), dp(24), dp(24), dp(12))
 
             sticker_drawable = None
             if self.icon_sticker:
@@ -1114,24 +1319,24 @@ class AuthorChannelHelper:
                     import client_utils as _cu
                     _csd_fn = getattr(_cu, "create_sticker_drawable", None)
                     if callable(_csd_fn):
-                        sticker_drawable = _csd_fn(self.icon_sticker, dp(120), dp(120))
+                        sticker_drawable = _csd_fn(self.icon_sticker, dp(112), dp(112))
                 except Exception:
                     pass
 
             if sticker_drawable is not None:
                 iv = ImageView(act)
                 iv.setImageDrawable(sticker_drawable)
-                lp_iv = LinearLayout.LayoutParams(dp(120), dp(120))
+                lp_iv = LinearLayout.LayoutParams(dp(112), dp(112))
                 lp_iv.gravity = Gravity.CENTER_HORIZONTAL
-                lp_iv.bottomMargin = dp(14)
+                lp_iv.bottomMargin = dp(16)
                 layout.addView(iv, lp_iv)
 
             if title_text:
                 tt = TextView(act)
                 tt.setText(title_text)
-                tt.setTextSize(19.0)
+                tt.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20.0)
                 tt.setTypeface(AndroidUtilities.bold())
-                tt.setTextColor(Theme.getColor(Theme.key_dialogTextBlack))
+                tt.setTextColor(pal.onSurface)
                 tt.setGravity(Gravity.CENTER_HORIZONTAL)
                 lp_t = LinearLayout.LayoutParams(-1, -2)
                 lp_t.bottomMargin = dp(8)
@@ -1140,8 +1345,8 @@ class AuthorChannelHelper:
             if message_text:
                 mt = TextView(act)
                 mt.setText(message_text)
-                mt.setTextSize(15.0)
-                mt.setTextColor(Theme.getColor(Theme.key_dialogTextBlack))
+                mt.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5)
+                mt.setTextColor(pal.onSurfaceVariant)
                 mt.setLineSpacing(float(dp(3)), 1.0)
                 mt.setGravity(Gravity.CENTER_HORIZONTAL)
                 lp_m = LinearLayout.LayoutParams(-1, -2)
@@ -1164,33 +1369,62 @@ class AuthorChannelHelper:
 
                 links = self._get_links()
                 url = links.get("channel_url", "https://t.me/MaxExteraPlugins")
+                pal = _M3Palette.resolve(act)
+                dp = AndroidUtilities.dp
 
                 from ui.alert import AlertDialogBuilder
                 b = AlertDialogBuilder(act)
-                content = self._create_card_content(act, self.tr("install_card_title"), self.tr("install_card_msg"))
-                if content is not None:
-                    b.set_view(content)
-                else:
-                    b.set_title(self.tr("install_card_title"))
-                    b.set_message(self.tr("install_card_msg"))
 
-                def on_open_channel(dialog, which):
+                card = LinearLayout(act)
+                card.setOrientation(LinearLayout.VERTICAL)
+                card.setBackground(_m3_shape(pal.surfaceContainerHigh, 28, 28, _m3_with_alpha(pal.outlineVariant, 0x55)))
+                card.setPadding(0, 0, 0, dp(16))
+
+                content = self._create_card_content(act, self.tr("install_card_title"), self.tr("install_card_msg"), pal=pal)
+                if content is not None:
+                    card.addView(content, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT))
+
+                def on_open_channel(v=None):
                     self._dismiss_active_dialog()
                     self.plugin.set_setting("last_prompted_version", current_ver)
                     self._open_url(url)
 
-                def on_remind_later(dialog, which):
+                def on_remind_later(v=None):
                     self._dismiss_active_dialog()
                     self.plugin.set_setting("last_prompted_version", current_ver)
 
-                def on_never_show(dialog, which):
+                def on_never_show(v=None):
                     self._dismiss_active_dialog()
                     self.plugin.set_setting("never_show_sub_prompt", True)
                     self.plugin.set_setting("last_prompted_version", current_ver)
 
-                b.set_positive_button(self.tr("open_channel_btn"), on_open_channel)
-                b.set_neutral_button(self.tr("remind_later_btn"), on_remind_later)
-                b.set_negative_button(self.tr("never_show_btn"), on_never_show)
+                btn_col = LinearLayout(act)
+                btn_col.setOrientation(LinearLayout.VERTICAL)
+                btn_col.setPadding(dp(20), dp(8), dp(20), dp(4))
+
+                open_btn = _m3_capsule_button(
+                    act, self.tr("open_channel_btn"),
+                    pal.primary, pal.onPrimary, pal.rippleOnPrimary,
+                    on_open_channel, pad_h=20, pad_v=12, text_size=14.5
+                )
+                btn_col.addView(open_btn, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT, 0, 0, 0, 8))
+
+                remind_btn = _m3_capsule_button(
+                    act, self.tr("remind_later_btn"),
+                    pal.secondaryContainer, pal.onSecondaryContainer, pal.rippleOnContainer,
+                    on_remind_later, pad_h=20, pad_v=11, text_size=14
+                )
+                btn_col.addView(remind_btn, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT, 0, 0, 0, 6))
+
+                never_btn = _m3_capsule_button(
+                    act, self.tr("never_show_btn"),
+                    0x00000000, pal.onSurfaceVariant, pal.rippleOnSurface,
+                    on_never_show, pad_h=16, pad_v=9, text_size=13.5
+                )
+                btn_col.addView(never_btn, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT))
+
+                card.addView(btn_col, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT))
+                b.set_view(card)
 
                 def on_dismiss(builder):
                     self.plugin.set_setting("last_prompted_version", current_ver)
@@ -1200,6 +1434,7 @@ class AuthorChannelHelper:
                     pass
 
                 self._active_dialog = b.show()
+                _m3_make_dialog_transparent(b)
                 self.plugin.set_setting("last_prompted_version", current_ver)
             except Exception:
                 pass
@@ -2105,25 +2340,49 @@ class NotificationCenterPlugin(BasePlugin):
                     BulletinHelper.show_error(self._t("link_error"))
         return handler
 
-    def _build_notification_view(self, context, notifications, dialog_ref, scroll_ref, is_archive=False):
+    def _build_notification_view(self, context, notifications, dialog_ref, scroll_ref, is_archive=False, count_badge_ref=None):
         account = UserConfig.selectedAccount
         mc = MessagesController.getInstance(account)
+        pal = _M3Palette.resolve(context)
+        dp = AndroidUtilities.dp
+
+        if count_badge_ref is not None and count_badge_ref[0] is not None:
+            try:
+                count_badge_ref[0].setText(str(len(notifications)))
+            except Exception:
+                pass
 
         root = LinearLayout(context)
         root.setOrientation(LinearLayout.VERTICAL)
-        root.setPadding(0, AndroidUtilities.dp(4), 0, AndroidUtilities.dp(8))
+        root.setClipToPadding(False)
+        root.setPadding(dp(14), dp(8), dp(14), dp(12))
 
         if not notifications:
+            empty_card = LinearLayout(context)
+            empty_card.setOrientation(LinearLayout.VERTICAL)
+            empty_card.setGravity(Gravity.CENTER_HORIZONTAL)
+            empty_card.setBackground(_m3_shape(pal.surfaceContainerLow, 24, 24))
+            empty_card.setPadding(dp(24), dp(36), dp(24), dp(36))
+
+            badge = TextView(context)
+            badge.setText("📭" if is_archive else "🔔")
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 22)
+            badge.setGravity(Gravity.CENTER)
+            badge.setBackground(_m3_shape(pal.secondaryContainer, 999, 999))
+            empty_card.addView(badge, LayoutHelper.createLinear(52, 52, Gravity.CENTER_HORIZONTAL, 0, 0, 0, 14))
+
             empty = TextView(context)
             if is_archive:
                 empty.setText(self._t("archive_empty"))
             else:
                 empty.setText(self._t("no_notifications"))
-            empty.setTextColor(_safe_color(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText)))
-            empty.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15)
+            empty.setTextColor(pal.onSurfaceVariant)
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5)
+            empty.setLineSpacing(float(dp(3)), 1.0)
             empty.setGravity(Gravity.CENTER)
-            empty.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(48), AndroidUtilities.dp(16), AndroidUtilities.dp(48))
-            root.addView(empty, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT))
+            empty_card.addView(empty, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT))
+
+            root.addView(empty_card, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT, 0, 8, 0, 8))
             return root
 
         grouped = {}
@@ -2136,22 +2395,32 @@ class NotificationCenterPlugin(BasePlugin):
             grouped[did].append(n)
 
         for dialog_id in order:
-            self._add_dialog_group(context, root, dialog_id, grouped[dialog_id], mc, account, dialog_ref, scroll_ref, is_archive)
+            self._add_dialog_group(
+                context, root, dialog_id, grouped[dialog_id], mc, account,
+                dialog_ref, scroll_ref, is_archive, pal=pal, count_badge_ref=count_badge_ref
+            )
 
         return root
 
-    def _add_dialog_group(self, context, parent, dialog_id, items, mc, account, dialog_ref, scroll_ref, is_archive=False):
+    def _add_dialog_group(self, context, parent, dialog_id, items, mc, account, dialog_ref, scroll_ref, is_archive=False, pal=None, count_badge_ref=None):
+        if pal is None:
+            pal = _M3Palette.resolve(context)
+        dp = AndroidUtilities.dp
+
         container = LinearLayout(context)
         container.setOrientation(LinearLayout.VERTICAL)
-        container.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(6), AndroidUtilities.dp(16), AndroidUtilities.dp(6))
+        container.setBackground(_m3_shape(pal.surfaceContainerLow, 20, 20))
 
         header_row = LinearLayout(context)
         header_row.setOrientation(LinearLayout.HORIZONTAL)
         header_row.setGravity(Gravity.CENTER_VERTICAL)
-        header_row.setPadding(0, AndroidUtilities.dp(4), 0, AndroidUtilities.dp(4))
+        header_row.setPadding(dp(14), dp(12), dp(12), dp(12))
+        header_row.setBackground(_m3_ripple(0x00000000, pal.rippleOnSurface, 20, 20))
+        header_row.setClickable(True)
+        header_row.setFocusable(True)
 
         avatar_view = BackupImageView(context)
-        avatar_view.setRoundRadius(AndroidUtilities.dp(20))
+        avatar_view.setRoundRadius(dp(21))
         avatar_drawable = AvatarDrawable()
 
         is_user = dialog_id > 0
@@ -2177,7 +2446,7 @@ class NotificationCenterPlugin(BasePlugin):
                 avatar_drawable.setInfo(0, "", "")
                 avatar_view.setImageDrawable(avatar_drawable)
 
-        header_row.addView(avatar_view, LayoutHelper.createLinear(40, 40, Gravity.CENTER_VERTICAL, 0, 0, 10, 0))
+        header_row.addView(avatar_view, LayoutHelper.createLinear(42, 42, Gravity.CENTER_VERTICAL, 0, 0, 12, 0))
 
         title_container = LinearLayout(context)
         title_container.setOrientation(LinearLayout.VERTICAL)
@@ -2185,7 +2454,7 @@ class NotificationCenterPlugin(BasePlugin):
 
         title_tv = TextView(context)
         title_tv.setText(title_text)
-        title_tv.setTextColor(_safe_color(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText)))
+        title_tv.setTextColor(pal.onSurface)
         title_tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15)
         title_tv.setTypeface(Typeface.DEFAULT_BOLD)
         title_tv.setSingleLine(True)
@@ -2195,78 +2464,87 @@ class NotificationCenterPlugin(BasePlugin):
         count_label = self._plural_notif(len(items))
         count_tv = TextView(context)
         count_tv.setText(f"{len(items)} {count_label}")
-        count_tv.setTextColor(_safe_color(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText)))
-        count_tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12)
-        title_container.addView(count_tv, LayoutHelper.createLinear(WRAP_CONTENT, WRAP_CONTENT))
+        count_tv.setTextColor(pal.onSecondaryContainer)
+        count_tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5)
+        count_tv.setTypeface(Typeface.DEFAULT_BOLD)
+        count_tv.setPadding(dp(8), dp(2), dp(8), dp(2))
+        count_tv.setBackground(_m3_shape(pal.secondaryContainer, 999, 999))
+        title_container.addView(count_tv, LayoutHelper.createLinear(WRAP_CONTENT, WRAP_CONTENT, 0, 4, 0, 0))
 
-        header_row.addView(title_container, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT, 1.0))
+        header_row.addView(title_container, LayoutHelper.createLinear(0, WRAP_CONTENT, 1.0))
 
         del_group_btn = TextView(context)
         del_group_btn.setText("✕")
+        del_group_btn.setAllCaps(False)
         del_group_btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13)
-        del_group_btn.setTextColor(_safe_color(Theme.getColor(Theme.key_windowBackgroundWhiteGrayIcon)))
+        del_group_btn.setTextColor(pal.onSurfaceVariant)
         del_group_btn.setGravity(Gravity.CENTER)
-        del_group_btn.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(6), AndroidUtilities.dp(6), AndroidUtilities.dp(6))
-
-        del_group_bg = jclass("android.graphics.drawable.GradientDrawable")()
-        del_group_bg.setCornerRadius(AndroidUtilities.dp(8))
-        del_group_bg.setColor(_safe_alpha_color(Theme.getColor(Theme.key_windowBackgroundWhiteGrayIcon), 0x1A))
-        del_group_btn.setBackground(del_group_bg)
+        del_group_btn.setBackground(_m3_ripple(pal.surfaceContainerHigh, pal.rippleOnSurface, 999, 999))
+        del_group_btn.setClickable(True)
+        del_group_btn.setFocusable(True)
 
         d_id = int(dialog_id)
         d_is_archive = is_archive
 
         def on_del_group(v):
-            self._delete_dialog_notifications(d_id, scroll_ref, dialog_ref, d_is_archive)
+            _m3_haptic(v)
+            self._delete_dialog_notifications(d_id, scroll_ref, dialog_ref, d_is_archive, count_badge_ref=count_badge_ref)
 
         del_group_btn.setOnClickListener(OnClickListener(on_del_group))
-        header_row.addView(del_group_btn, LayoutHelper.createLinear(28, 28, Gravity.CENTER_VERTICAL, 4, 0, 4, 0))
+        header_row.addView(del_group_btn, LayoutHelper.createLinear(32, 32, Gravity.CENTER_VERTICAL, 6, 0, 4, 0))
 
         is_expanded = int(dialog_id) in _get_expanded_set(is_archive)
 
         arrow = TextView(context)
         arrow.setText("▲" if is_expanded else "▼")
-        arrow.setTextColor(_safe_color(Theme.getColor(Theme.key_windowBackgroundWhiteGrayIcon)))
+        arrow.setTextColor(pal.primary if is_expanded else pal.onSurfaceVariant)
         arrow.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12)
         arrow.setGravity(Gravity.CENTER)
-        header_row.addView(arrow, LayoutHelper.createLinear(24, 24, Gravity.CENTER_VERTICAL, 0, 0, 0, 0))
+        header_row.addView(arrow, LayoutHelper.createLinear(28, 28, Gravity.CENTER_VERTICAL, 0, 0, 0, 0))
 
         container.addView(header_row, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT))
 
         messages_container = LinearLayout(context)
         messages_container.setOrientation(LinearLayout.VERTICAL)
         messages_container.setVisibility(View.VISIBLE if is_expanded else View.GONE)
-        messages_container.setPadding(AndroidUtilities.dp(50), 0, 0, 0)
+        messages_container.setPadding(dp(10), dp(2), dp(10), dp(10))
 
         for item in items:
-            msg_row = self._build_message_row(context, item, dialog_ref, scroll_ref, is_archive)
-            messages_container.addView(msg_row, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT))
+            msg_row = self._build_message_row(
+                context, item, dialog_ref, scroll_ref, is_archive,
+                pal=pal, count_badge_ref=count_badge_ref
+            )
+            messages_container.addView(msg_row, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT, 0, 0, 0, 6))
 
         container.addView(messages_container, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT))
 
         def toggle_click(v):
+            _m3_haptic(v)
             if messages_container.getVisibility() == View.GONE:
                 messages_container.setVisibility(View.VISIBLE)
                 arrow.setText("▲")
+                arrow.setTextColor(pal.primary)
                 _get_expanded_set(is_archive).add(int(dialog_id))
             else:
                 messages_container.setVisibility(View.GONE)
                 arrow.setText("▼")
+                arrow.setTextColor(pal.onSurfaceVariant)
                 _get_expanded_set(is_archive).discard(int(dialog_id))
 
         header_row.setOnClickListener(OnClickListener(toggle_click))
 
-        div = View(context)
-        div.setBackgroundColor(_safe_color(Theme.getColor(Theme.key_divider)))
+        parent.addView(container, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT, 0, 0, 0, 10))
 
-        parent.addView(container, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT))
-        parent.addView(div, LayoutHelper.createLinear(MATCH_PARENT, 1))
+    def _build_message_row(self, context, item, dialog_ref, scroll_ref, is_archive=False, pal=None, count_badge_ref=None):
+        if pal is None:
+            pal = _M3Palette.resolve(context)
+        dp = AndroidUtilities.dp
 
-    def _build_message_row(self, context, item, dialog_ref, scroll_ref, is_archive=False):
         outer = LinearLayout(context)
         outer.setOrientation(LinearLayout.HORIZONTAL)
         outer.setGravity(Gravity.CENTER_VERTICAL)
-        outer.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(6))
+        outer.setPadding(dp(12), dp(10), dp(10), dp(10))
+        outer.setBackground(_m3_shape(pal.surfaceContainer, 16, 16))
 
         text_col = LinearLayout(context)
         text_col.setOrientation(LinearLayout.VERTICAL)
@@ -2275,81 +2553,94 @@ class NotificationCenterPlugin(BasePlugin):
         top_row.setOrientation(LinearLayout.HORIZONTAL)
         top_row.setGravity(Gravity.CENTER_VERTICAL)
 
+        type_pill = TextView(context)
+        type_pill.setText("@" if item.get("type") == "mention" else "↩")
+        type_pill.setTextColor(pal.onPrimaryContainer)
+        type_pill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5)
+        type_pill.setTypeface(Typeface.DEFAULT_BOLD)
+        type_pill.setGravity(Gravity.CENTER)
+        type_pill.setPadding(dp(6), dp(1), dp(6), dp(1))
+        type_pill.setBackground(_m3_shape(pal.primaryContainer, 999, 999))
+        top_row.addView(type_pill, LayoutHelper.createLinear(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL, 0, 0, 6, 0))
+
         sender_tv = TextView(context)
         sender_tv.setText(item.get("sender_name", self._t("unknown")))
-        sender_tv.setTextColor(_safe_color(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText)))
+        sender_tv.setTextColor(pal.primary)
         sender_tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13)
         sender_tv.setTypeface(Typeface.DEFAULT_BOLD)
         sender_tv.setSingleLine(True)
-        top_row.addView(sender_tv, LayoutHelper.createLinear(WRAP_CONTENT, WRAP_CONTENT, 1.0))
+        sender_tv.setEllipsize(TextUtils.TruncateAt.END)
+        top_row.addView(sender_tv, LayoutHelper.createLinear(0, WRAP_CONTENT, 1.0))
 
         time_tv = TextView(context)
         time_tv.setText(self._timestamp_text(item.get("timestamp", 0)))
-        time_tv.setTextColor(_safe_color(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText)))
+        time_tv.setTextColor(pal.onSurfaceVariant)
         time_tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11)
-        top_row.addView(time_tv, LayoutHelper.createLinear(WRAP_CONTENT, WRAP_CONTENT))
+        top_row.addView(time_tv, LayoutHelper.createLinear(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL, 6, 0, 0, 0))
 
         text_col.addView(top_row, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT))
 
         msg_tv = TextView(context)
         text = item.get("text", "")
         msg_tv.setText(text if text else self._t("media_placeholder"))
-        msg_tv.setTextColor(_safe_color(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText)))
+        msg_tv.setTextColor(pal.onSurface)
         msg_tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14)
         msg_tv.setMaxLines(3)
         msg_tv.setEllipsize(TextUtils.TruncateAt.END)
-        text_col.addView(msg_tv, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT))
+        text_col.addView(msg_tv, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT, 0, 4, 0, 0))
 
         outer.addView(text_col, LayoutHelper.createLinear(0, WRAP_CONTENT, 1.0))
 
         del_btn = TextView(context)
         del_btn.setText("✕")
-        del_btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13)
-        del_btn.setTextColor(_safe_color(Theme.getColor(Theme.key_windowBackgroundWhiteGrayIcon)))
+        del_btn.setAllCaps(False)
+        del_btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5)
+        del_btn.setTextColor(pal.onSurfaceVariant)
         del_btn.setGravity(Gravity.CENTER)
-        del_btn.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(6), AndroidUtilities.dp(6), AndroidUtilities.dp(6))
-
-        del_bg = jclass("android.graphics.drawable.GradientDrawable")()
-        del_bg.setCornerRadius(AndroidUtilities.dp(8))
-        del_bg.setColor(_safe_alpha_color(Theme.getColor(Theme.key_windowBackgroundWhiteGrayIcon), 0x1A))
-        del_btn.setBackground(del_bg)
+        del_btn.setBackground(_m3_ripple(pal.surfaceContainerHighest, pal.rippleOnSurface, 999, 999))
+        del_btn.setClickable(True)
+        del_btn.setFocusable(True)
 
         del_msg_id = item.get("msg_id", 0)
         del_dialog_id = item.get("dialog_id", 0)
         del_is_archive = is_archive
 
         def on_del(v):
-            self._delete_single_notification(del_msg_id, del_dialog_id, scroll_ref, dialog_ref, del_is_archive)
+            _m3_haptic(v)
+            self._delete_single_notification(
+                del_msg_id, del_dialog_id, scroll_ref, dialog_ref, del_is_archive,
+                count_badge_ref=count_badge_ref
+            )
 
         del_btn.setOnClickListener(OnClickListener(on_del))
-        outer.addView(del_btn, LayoutHelper.createLinear(28, 28, Gravity.CENTER_VERTICAL, 4, 0, 0, 0))
+        outer.addView(del_btn, LayoutHelper.createLinear(32, 32, Gravity.CENTER_VERTICAL, 8, 0, 0, 0))
 
         goto_btn = TextView(context)
         goto_btn.setText("→")
+        goto_btn.setAllCaps(False)
         goto_btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16)
-        goto_btn.setTextColor(_safe_color(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText)))
+        goto_btn.setTypeface(Typeface.DEFAULT_BOLD)
+        goto_btn.setTextColor(pal.onPrimaryContainer)
         goto_btn.setGravity(Gravity.CENTER)
-        goto_btn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8))
-
-        goto_bg = jclass("android.graphics.drawable.GradientDrawable")()
-        goto_bg.setCornerRadius(AndroidUtilities.dp(8))
-        goto_bg.setColor(_safe_alpha_color(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText), 0x1A))
-        goto_btn.setBackground(goto_bg)
+        goto_btn.setBackground(_m3_ripple(pal.primaryContainer, pal.rippleOnContainer, 999, 999))
+        goto_btn.setClickable(True)
+        goto_btn.setFocusable(True)
 
         did = item.get("dialog_id", 0)
         mid = item.get("msg_id", 0)
 
         def on_goto(v):
+            _m3_haptic(v)
             if dialog_ref[0] is not None:
                 dialog_ref[0].dismiss()
             run_on_ui_thread(lambda: _navigate_to_message(did, mid), 200)
 
         goto_btn.setOnClickListener(OnClickListener(on_goto))
-        outer.addView(goto_btn, LayoutHelper.createLinear(36, 36, Gravity.CENTER_VERTICAL, 4, 0, 0, 0))
+        outer.addView(goto_btn, LayoutHelper.createLinear(36, 36, Gravity.CENTER_VERTICAL, 6, 0, 0, 0))
 
         return outer
 
-    def _delete_single_notification(self, msg_id, dialog_id, scroll_ref, dialog_ref, is_archive=False):
+    def _delete_single_notification(self, msg_id, dialog_id, scroll_ref, dialog_ref, is_archive=False, count_badge_ref=None):
         account = UserConfig.selectedAccount
         with _lock:
             if is_archive:
@@ -2364,10 +2655,10 @@ class NotificationCenterPlugin(BasePlugin):
                 _save_notifications(account, data)
                 if not any(n.get("dialog_id") == dialog_id for n in data):
                     _expanded_dialogs.discard(int(dialog_id))
-        self._refresh_center_content(scroll_ref, dialog_ref, is_archive=is_archive)
+        self._refresh_center_content(scroll_ref, dialog_ref, is_archive=is_archive, count_badge_ref=count_badge_ref)
         self._update_all_pills()
 
-    def _delete_dialog_notifications(self, dialog_id, scroll_ref, dialog_ref, is_archive=False):
+    def _delete_dialog_notifications(self, dialog_id, scroll_ref, dialog_ref, is_archive=False, count_badge_ref=None):
         account = UserConfig.selectedAccount
         with _lock:
             if is_archive:
@@ -2380,10 +2671,10 @@ class NotificationCenterPlugin(BasePlugin):
                 data = [n for n in data if n.get("dialog_id") != dialog_id]
                 _save_notifications(account, data)
                 _expanded_dialogs.discard(int(dialog_id))
-        self._refresh_center_content(scroll_ref, dialog_ref, is_archive=is_archive)
+        self._refresh_center_content(scroll_ref, dialog_ref, is_archive=is_archive, count_badge_ref=count_badge_ref)
         self._update_all_pills()
 
-    def _refresh_center_content(self, scroll_ref, dialog_ref, is_archive=False):
+    def _refresh_center_content(self, scroll_ref, dialog_ref, is_archive=False, count_badge_ref=None):
         if scroll_ref[0] is None:
             return
         scroll = scroll_ref[0]
@@ -2395,7 +2686,9 @@ class NotificationCenterPlugin(BasePlugin):
             else:
                 data = _load_notifications(account)
         scroll.removeAllViews()
-        content = self._build_notification_view(context, data, dialog_ref, scroll_ref, is_archive=is_archive)
+        content = self._build_notification_view(
+            context, data, dialog_ref, scroll_ref, is_archive=is_archive, count_badge_ref=count_badge_ref
+        )
         scroll.addView(content)
 
     def _show_center(self):
@@ -2410,6 +2703,8 @@ class NotificationCenterPlugin(BasePlugin):
                 return
 
             account = UserConfig.selectedAccount
+            pal = _M3Palette.resolve(activity)
+            dp = AndroidUtilities.dp
 
             auto_archive = plugin.get_setting("auto_archive", True)
             auto_archive_replied = plugin.get_setting("auto_archive_replied", False)
@@ -2421,66 +2716,114 @@ class NotificationCenterPlugin(BasePlugin):
 
             dialog_ref = [None]
             scroll_ref = [None]
+            count_badge_ref = [None]
             tab_state = [False]
 
             builder = AlertDialogBuilder(activity)
-            builder.set_title(plugin._t("notification_center"))
 
+            # Root M3 28dp flat tonal dialog surface
             outer_layout = LinearLayout(activity)
             outer_layout.setOrientation(LinearLayout.VERTICAL)
+            outer_layout.setBackground(
+                _m3_shape(pal.surfaceContainerHigh, 28, 28, _m3_with_alpha(pal.outlineVariant, 0x55))
+            )
+
+            # Header bar with title + live count pill
+            header_bar = LinearLayout(activity)
+            header_bar.setOrientation(LinearLayout.HORIZONTAL)
+            header_bar.setGravity(Gravity.CENTER_VERTICAL)
+            header_bar.setPadding(dp(20), dp(18), dp(20), dp(10))
+
+            header_title = TextView(activity)
+            header_title.setText(plugin._t("notification_center"))
+            header_title.setTextColor(pal.onSurface)
+            header_title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20)
+            header_title.setTypeface(Typeface.DEFAULT_BOLD)
+            header_title.setSingleLine(True)
+            header_title.setEllipsize(TextUtils.TruncateAt.END)
+            header_bar.addView(header_title, LayoutHelper.createLinear(0, WRAP_CONTENT, 1.0))
+
+            count_badge = TextView(activity)
+            count_badge.setText(str(len(notifs)))
+            count_badge.setTextColor(pal.onPrimaryContainer)
+            count_badge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5)
+            count_badge.setTypeface(Typeface.DEFAULT_BOLD)
+            count_badge.setGravity(Gravity.CENTER)
+            count_badge.setPadding(dp(10), dp(4), dp(10), dp(4))
+            count_badge.setBackground(_m3_shape(pal.primaryContainer, 999, 999))
+            count_badge_ref[0] = count_badge
+            header_bar.addView(count_badge, LayoutHelper.createLinear(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL, 8, 0, 0, 0))
+
+            outer_layout.addView(header_bar, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT))
 
             scroll = ScrollView(activity)
+            scroll.setVerticalScrollBarEnabled(False)
+            scroll.setClipToPadding(False)
             scroll_ref[0] = scroll
-            content = plugin._build_notification_view(activity, notifs, dialog_ref, scroll_ref, is_archive=False)
+            content = plugin._build_notification_view(
+                activity, notifs, dialog_ref, scroll_ref, is_archive=False, count_badge_ref=count_badge_ref
+            )
             scroll.addView(content)
-            scroll.setMinimumHeight(AndroidUtilities.dp(300))
+            scroll.setMinimumHeight(dp(280))
 
             if auto_archive:
                 tab_bar = LinearLayout(activity)
                 tab_bar.setOrientation(LinearLayout.HORIZONTAL)
                 tab_bar.setGravity(Gravity.CENTER)
-                tab_bar.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(4), AndroidUtilities.dp(8), AndroidUtilities.dp(4))
+                tab_bar.setPadding(dp(4), dp(4), dp(4), dp(4))
+                tab_bar.setBackground(_m3_shape(pal.surfaceContainer, 999, 999))
 
                 tab_notifs = TextView(activity)
                 tab_notifs.setText(plugin._t("notifications_tab"))
-                tab_notifs.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14)
-                tab_notifs.setTypeface(Typeface.DEFAULT_BOLD)
+                tab_notifs.setAllCaps(False)
+                tab_notifs.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5)
                 tab_notifs.setGravity(Gravity.CENTER)
-                tab_notifs.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(8), AndroidUtilities.dp(16), AndroidUtilities.dp(8))
+                tab_notifs.setPadding(dp(14), dp(9), dp(14), dp(9))
+                tab_notifs.setClickable(True)
+                tab_notifs.setFocusable(True)
 
                 tab_archive = TextView(activity)
                 tab_archive.setText(plugin._t("archive_tab"))
-                tab_archive.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14)
+                tab_archive.setAllCaps(False)
+                tab_archive.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5)
                 tab_archive.setGravity(Gravity.CENTER)
-                tab_archive.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(8), AndroidUtilities.dp(16), AndroidUtilities.dp(8))
+                tab_archive.setPadding(dp(14), dp(9), dp(14), dp(9))
+                tab_archive.setClickable(True)
+                tab_archive.setFocusable(True)
 
                 def _apply_tab_style():
                     if not tab_state[0]:
-                        tab_notifs.setTextColor(_safe_color(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText)))
+                        tab_notifs.setTextColor(pal.onPrimaryContainer)
                         tab_notifs.setTypeface(Typeface.DEFAULT_BOLD)
-                        tab_archive.setTextColor(_safe_color(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText)))
+                        tab_notifs.setBackground(_m3_ripple(pal.primaryContainer, pal.rippleOnContainer, 999, 999))
+                        tab_archive.setTextColor(pal.onSurfaceVariant)
                         tab_archive.setTypeface(Typeface.DEFAULT)
+                        tab_archive.setBackground(_m3_ripple(0x00000000, pal.rippleOnSurface, 999, 999))
                     else:
-                        tab_archive.setTextColor(_safe_color(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText)))
+                        tab_archive.setTextColor(pal.onPrimaryContainer)
                         tab_archive.setTypeface(Typeface.DEFAULT_BOLD)
-                        tab_notifs.setTextColor(_safe_color(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText)))
+                        tab_archive.setBackground(_m3_ripple(pal.primaryContainer, pal.rippleOnContainer, 999, 999))
+                        tab_notifs.setTextColor(pal.onSurfaceVariant)
                         tab_notifs.setTypeface(Typeface.DEFAULT)
+                        tab_notifs.setBackground(_m3_ripple(0x00000000, pal.rippleOnSurface, 999, 999))
 
                 _apply_tab_style()
 
                 def on_tab_notifs(v):
+                    _m3_haptic(v)
                     if not tab_state[0]:
                         return
                     tab_state[0] = False
                     _apply_tab_style()
-                    plugin._refresh_center_content(scroll_ref, dialog_ref, is_archive=False)
+                    plugin._refresh_center_content(scroll_ref, dialog_ref, is_archive=False, count_badge_ref=count_badge_ref)
 
                 def on_tab_archive(v):
+                    _m3_haptic(v)
                     if tab_state[0]:
                         return
                     tab_state[0] = True
                     _apply_tab_style()
-                    plugin._refresh_center_content(scroll_ref, dialog_ref, is_archive=True)
+                    plugin._refresh_center_content(scroll_ref, dialog_ref, is_archive=True, count_badge_ref=count_badge_ref)
 
                 tab_notifs.setOnClickListener(OnClickListener(on_tab_notifs))
                 tab_archive.setOnClickListener(OnClickListener(on_tab_archive))
@@ -2488,15 +2831,9 @@ class NotificationCenterPlugin(BasePlugin):
                 tab_bar.addView(tab_notifs, LayoutHelper.createLinear(0, WRAP_CONTENT, 1.0))
                 tab_bar.addView(tab_archive, LayoutHelper.createLinear(0, WRAP_CONTENT, 1.0))
 
-                tab_div = View(activity)
-                tab_div.setBackgroundColor(_safe_color(Theme.getColor(Theme.key_divider)))
+                outer_layout.addView(tab_bar, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT, 16, 2, 16, 8))
 
-                outer_layout.addView(tab_bar, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT))
-                outer_layout.addView(tab_div, LayoutHelper.createLinear(MATCH_PARENT, 1))
-
-            outer_layout.addView(scroll, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT))
-
-            builder.set_view(outer_layout)
+            outer_layout.addView(scroll, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT, 1.0))
 
             def do_clear():
                 with _lock:
@@ -2514,57 +2851,95 @@ class NotificationCenterPlugin(BasePlugin):
                     if dialog_ref[0] is not None:
                         dialog_ref[0].dismiss()
                 else:
-                    plugin._refresh_center_content(scroll_ref, dialog_ref, is_archive=(auto_archive and tab_state[0]))
+                    plugin._refresh_center_content(
+                        scroll_ref, dialog_ref, is_archive=(auto_archive and tab_state[0]),
+                        count_badge_ref=count_badge_ref
+                    )
                 plugin._update_all_pills()
 
-            def on_clear(bld, which):
+            def on_clear(v=None):
                 if plugin.get_setting("confirm_clear", True):
                     confirm = AlertDialogBuilder(activity)
-                    confirm.set_title(plugin._t("clear_all_title"))
-                    confirm.set_message(plugin._t("clear_all_confirm"))
 
-                    def on_yes(cbld, cwhich):
-                        cbld.dismiss()
+                    c_card = LinearLayout(activity)
+                    c_card.setOrientation(LinearLayout.VERTICAL)
+                    c_card.setBackground(
+                        _m3_shape(pal.surfaceContainerHigh, 28, 28, _m3_with_alpha(pal.outlineVariant, 0x55))
+                    )
+                    c_card.setPadding(dp(22), dp(22), dp(22), dp(18))
+
+                    c_title = TextView(activity)
+                    c_title.setText(plugin._t("clear_all_title"))
+                    c_title.setTextColor(pal.onSurface)
+                    c_title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 19)
+                    c_title.setTypeface(Typeface.DEFAULT_BOLD)
+                    c_card.addView(c_title, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT, 0, 0, 0, 8))
+
+                    c_msg = TextView(activity)
+                    c_msg.setText(plugin._t("clear_all_confirm"))
+                    c_msg.setTextColor(pal.onSurfaceVariant)
+                    c_msg.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5)
+                    c_msg.setLineSpacing(float(dp(2)), 1.0)
+                    c_card.addView(c_msg, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT, 0, 0, 0, 20))
+
+                    c_actions = LinearLayout(activity)
+                    c_actions.setOrientation(LinearLayout.HORIZONTAL)
+                    c_actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL)
+
+                    cancel_btn = _m3_capsule_button(
+                        activity, plugin._t("btn_cancel"),
+                        pal.surfaceContainerHighest, pal.onSurface, pal.rippleOnSurface,
+                        lambda _v: confirm.dismiss(), pad_h=18, pad_v=10, text_size=14
+                    )
+                    c_actions.addView(cancel_btn, LayoutHelper.createLinear(WRAP_CONTENT, WRAP_CONTENT, 0, 0, 8, 0))
+
+                    def on_yes(_v):
+                        confirm.dismiss()
                         do_clear()
 
-                    confirm.set_positive_button(plugin._t("btn_delete"), on_yes)
-                    confirm.set_negative_button(plugin._t("btn_cancel"), lambda cbld, cw: cbld.dismiss())
-                    confirm.make_button_red(AlertDialogBuilder.BUTTON_POSITIVE)
+                    del_confirm_btn = _m3_capsule_button(
+                        activity, plugin._t("btn_delete"),
+                        pal.errorSolid, pal.onErrorSolid, pal.rippleOnError,
+                        on_yes, pad_h=20, pad_v=10, text_size=14
+                    )
+                    c_actions.addView(del_confirm_btn, LayoutHelper.createLinear(WRAP_CONTENT, WRAP_CONTENT))
+
+                    c_card.addView(c_actions, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT))
+                    confirm.set_view(c_card)
                     confirm.show()
+                    _m3_make_dialog_transparent(confirm)
                 else:
                     do_clear()
 
-            builder.set_negative_button(plugin._t("clear_all"), on_clear)
-            builder.set_positive_button(plugin._t("close"), lambda bld, w: bld.dismiss())
-            builder.make_button_red(AlertDialogBuilder.BUTTON_NEGATIVE)
+            # Bottom M3 capsule action bar with edge-to-edge bottom spacing
+            nav_pad = min(dp(20), max(0, _m3_nav_bottom() // 3))
+            action_bar = LinearLayout(activity)
+            action_bar.setOrientation(LinearLayout.HORIZONTAL)
+            action_bar.setGravity(Gravity.END | Gravity.CENTER_VERTICAL)
+            action_bar.setPadding(dp(16), dp(10), dp(16), dp(16) + nav_pad)
+
+            clear_btn = _m3_capsule_button(
+                activity, plugin._t("clear_all"),
+                pal.errorBg, pal.errorFg, pal.rippleOnError,
+                on_clear, pad_h=18, pad_v=10, text_size=13.5
+            )
+            action_bar.addView(clear_btn, LayoutHelper.createLinear(WRAP_CONTENT, WRAP_CONTENT, 0, 0, 8, 0))
+
+            close_btn = _m3_capsule_button(
+                activity, plugin._t("close"),
+                pal.primary, pal.onPrimary, pal.rippleOnPrimary,
+                lambda _v: dialog_ref[0].dismiss() if dialog_ref[0] is not None else None,
+                pad_h=22, pad_v=10, text_size=13.5
+            )
+            action_bar.addView(close_btn, LayoutHelper.createLinear(WRAP_CONTENT, WRAP_CONTENT))
+
+            outer_layout.addView(action_bar, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT))
+
+            builder.set_view(outer_layout)
             builder.create()
-
-            try:
-                dialog = builder.get_dialog()
-                if dialog is None:
-                    dialog = builder._dialog
-                if dialog is not None:
-                    neg_button = dialog.getButton(AlertDialogBuilder.BUTTON_NEGATIVE)
-                    if neg_button is not None:
-                        def on_clear_click(v):
-                            on_clear(builder, AlertDialogBuilder.BUTTON_NEGATIVE)
-                        neg_button.setOnClickListener(OnClickListener(on_clear_click))
-            except:
-                pass
-
             dialog_ref[0] = builder
             builder.show()
-
-            try:
-                dialog = builder.get_dialog() if hasattr(builder, 'get_dialog') else getattr(builder, '_dialog', None)
-                if dialog is not None:
-                    neg_button = dialog.getButton(AlertDialogBuilder.BUTTON_NEGATIVE)
-                    if neg_button is not None:
-                        def on_clear_click2(v):
-                            on_clear(builder, AlertDialogBuilder.BUTTON_NEGATIVE)
-                        neg_button.setOnClickListener(OnClickListener(on_clear_click2))
-            except:
-                pass
+            _m3_make_dialog_transparent(builder)
 
         run_on_ui_thread(do_show, 300)
 
