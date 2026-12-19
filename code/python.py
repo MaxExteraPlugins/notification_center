@@ -33,7 +33,7 @@ __id__ = "notification_center"
 __name__ = "Notification Center"
 __description__ = "Discord-style notification center: saves replies to your messages and mentions of you."
 __author__ = "@itNotMax - @MaxExteraPlugins"
-__version__ = "5.1.0"
+__version__ = "5.1.1"
 __icon__ = "MaxExteraPluginsStickers/10"
 __min_version__ = "12.10.6"
 __app_version__ = ">=12.5.1"
@@ -1528,9 +1528,18 @@ class NotificationCenterPlugin(BasePlugin):
         self._unloaded = False
         self._author_helper = AuthorChannelHelper(self, icon_sticker=globals().get("__icon__", "MaxExteraPluginsStickers/1"))
         self._author_helper.on_load()
-        self._load_dex()
         if self.get_setting("show_in_drawer", True):
             self._add_drawer_item()
+
+        def _bg_load():
+            if getattr(self, "_unloaded", False):
+                return
+            try:
+                self._load_dex()
+            except Exception:
+                pass
+
+        threading.Thread(target=_bg_load, daemon=True, name="NC-init").start()
         try:
             dialogs_clazz = find_class("org.telegram.ui.DialogsActivity")
             if dialogs_clazz:
