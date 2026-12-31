@@ -365,6 +365,7 @@ public final class MentionStore {
             }
         }
         boolean changed = false;
+        List<MessageObject> loaded = new ArrayList<>();
         for (TLRPC.Message msg : res.messages) {
             if (msg == null || !wantedIds.contains(msg.id)) {
                 continue;
@@ -372,12 +373,152 @@ public final class MentionStore {
             try {
                 MessageObject mo = new MessageObject(account, msg, users, chats, true, true);
                 putObject(account, dialogId, msg.id, mo);
+                loaded.add(mo);
                 changed = true;
             } catch (Throwable ignored) {
             }
         }
         if (changed) {
             notifyChanged();
+            fetchMissingReplies(account, loaded);
+        }
+    }
+
+    private static void fetchMissingReplies(int account, List<MessageObject> parents) {
+        if (parents == null || parents.isEmpty()) {
+            return;
+        }
+        try {
+            Map<Long, List<Integer>> neededByDialog = new HashMap<>();
+            Map<String, List<MessageObject>> waiters = new HashMap<>();
+            boolean attachedFromCache = false;
+            for (MessageObject mo : parents) {
+                if (mo == null || mo.messageOwner == null || mo.messageOwner.reply_to == null) {
+                    continue;
+                }
+                int replyMsgId = mo.messageOwner.reply_to.reply_to_msg_id;
+                if (replyMsgId == 0 || mo.hasValidReplyMessageObject()) {
+                    continue;
+                }
+                long replyDialogId = mo.getDialogId();
+                if (mo.messageOwner.reply_to.reply_to_peer_id != null) {
+                    long rpid = MessageObject.getPeerId(mo.messageOwner.reply_to.reply_to_peer_id);
+                    if (rpid != 0) {
+                        replyDialogId = rpid;
+                    }
+                }
+                MessageObject cachedReply = getObject(account, replyDialogId, replyMsgId);
+                if (cachedReply != null && cachedReply.messageOwner != null) {
+                    mo.messageOwner.replyMessage = cachedReply.messageOwner;
+                    mo.replyMessageObject = cachedReply;
+                    attachedFromCache = true;
+                    continue;
+                }
+                String key = replyDialogId + ":" + replyMsgId;
+                List<MessageObject> list = waiters.computeIfAbsent(key, k -> new ArrayList<>());
+                list.add(mo);
+                List<Integer> ids = neededByDialog.computeIfAbsent(replyDialogId, k -> new ArrayList<>());
+                if (!ids.contains(replyMsgId)) {
+                    ids.add(replyMsgId);
+                }
+            }
+            if (attachedFromCache) {
+                notifyChanged();
+            }
+            if (neededByDialog.isEmpty()) {
+                return;
+            }
+            MessagesController mc = MessagesController.getInstance(account);
+            for (Map.Entry<Long, List<Integer>> entry : neededByDialog.entrySet()) {
+                long replyDialogId = entry.getKey();
+                List<Integer> replyIds = entry.getValue();
+                TLObject request = null;
+                if (replyDialogId < 0) {
+                    TLRPC.Chat chat = mc.getChat(-replyDialogId);
+                    if (ChatObject.isChannel(chat)) {
+                        TLRPC.InputChannel inputChannel = mc.getInputChannel(chat);
+                        if (inputChannel != null) {
+                            TLRPC.TL_channels_getMessages req = new TLRPC.TL_channels_getMessages();
+                            req.channel = inputChannel;
+                            req.id.addAll(replyIds);
+                            request = req;
+                        }
+                    } else {
+                        TLRPC.TL_messages_getMessages req = new TLRPC.TL_messages_getMessages();
+                        req.id.addAll(replyIds);
+                        request = req;
+                    }
+                } else {
+                    TLRPC.TL_messages_getMessages req = new TLRPC.TL_messages_getMessages();
+                    req.id.addAll(replyIds);
+                    request = req;
+                }
+                if (request == null) {
+                    continue;
+                }
+                ConnectionsManager.getInstance(account).sendRequest(request, (response, error) -> {
+                    try {
+                        if (!(response instanceof TLRPC.messages_Messages)) {
+                            return;
+                        }
+                        TLRPC.messages_Messages res = (TLRPC.messages_Messages) response;
+                        if (res.messages == null || res.messages.isEmpty()) {
+                            return;
+                        }
+                        try {
+                            if (res.users != null) {
+                                mc.putUsers(res.users, true);
+                            }
+                            if (res.chats != null) {
+                                mc.putChats(res.chats, true);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        HashMap<Long, TLRPC.User> users = new HashMap<>();
+                        if (res.users != null) {
+                            for (TLRPC.User u : res.users) {
+                                users.put(u.id, u);
+                            }
+                        }
+                        HashMap<Long, TLRPC.Chat> chats = new HashMap<>();
+                        if (res.chats != null) {
+                            for (TLRPC.Chat c : res.chats) {
+                                chats.put(c.id, c);
+                            }
+                        }
+                        boolean updated = false;
+                        for (TLRPC.Message replyMsg : res.messages) {
+                            if (replyMsg == null) {
+                                continue;
+                            }
+                            String key = replyDialogId + ":" + replyMsg.id;
+                            List<MessageObject> waitingParents = waiters.get(key);
+                            if (waitingParents == null || waitingParents.isEmpty()) {
+                                continue;
+                            }
+                            try {
+                                MessageObject replyMo = new MessageObject(account, replyMsg, users, chats, true, true);
+                                putObject(account, replyDialogId, replyMsg.id, replyMo);
+                                for (MessageObject parent : waitingParents) {
+                                    if (parent.messageOwner != null) {
+                                        parent.messageOwner.replyMessage = replyMsg;
+                                    }
+                                    parent.replyMessageObject = replyMo;
+                                    updated = true;
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        if (updated) {
+                            notifyChanged();
+                        }
+                    } catch (Throwable t) {
+                        Main.log("fetchMissingReplies callback failed", t);
+                    }
+                });
+            }
+        } catch (Throwable t) {
+            Main.log("fetchMissingReplies failed", t);
         }
     }
 

@@ -74,6 +74,16 @@ public class Main {
         return MentionStore.getItemsJson(UserConfig.selectedAccount);
     }
 
+    /** Returns a cached real MessageObject (with entities, sticker, media) or null. */
+    public static org.telegram.messenger.MessageObject getCachedMessageObject(int account, long dialogId, int msgId) {
+        return MentionStore.getObject(account, dialogId, msgId);
+    }
+
+    /** Triggers background fetch of missing MessageObjects (for stickers/media/emojis). */
+    public static void fetchMissing(int account) {
+        MentionStore.fetchMissingObjects(account);
+    }
+
     public static void openScreen() {
         AndroidUtilities.runOnUIThread(() -> {
             try {

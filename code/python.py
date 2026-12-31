@@ -33,7 +33,7 @@ __id__ = "notification_center"
 __name__ = "Notification Center"
 __description__ = "Discord-style notification center: saves replies to your messages and mentions of you."
 __author__ = "@itNotMax - @MaxExteraPlugins"
-__version__ = "5.1.3"
+__version__ = "5.1.7"
 __icon__ = "MaxExteraPluginsStickers/10"
 __min_version__ = "13.1.1"
 __app_version__ = ">=12.5.1"
@@ -279,18 +279,23 @@ def _safe_alpha_color(color_val, alpha):
 # (Zero calls to Java Color.red/green/blue/rgb for Chaquopy safety)
 # ============================================================
 
+def _m3_int(val):
+    v = getattr(val, "value", val)
+    return int(v)
+
+
 def _m3_i32(val):
-    v = int(val) & 0xFFFFFFFF
-    return jint(v - 0x100000000 if v >= 0x80000000 else v)
+    v = _m3_int(val) & 0xFFFFFFFF
+    return v - 0x100000000 if v >= 0x80000000 else v
 
 
 def _m3_with_alpha(color_int, alpha_byte):
-    return _m3_i32(((int(alpha_byte) & 0xFF) << 24) | (int(color_int) & 0x00FFFFFF))
+    return _m3_i32(((_m3_int(alpha_byte) & 0xFF) << 24) | (_m3_int(color_int) & 0x00FFFFFF))
 
 
 def _m3_blend(c1, c2, ratio):
-    c1 = int(c1) & 0xFFFFFFFF
-    c2 = int(c2) & 0xFFFFFFFF
+    c1 = _m3_int(c1) & 0xFFFFFFFF
+    c2 = _m3_int(c2) & 0xFFFFFFFF
     inv = 1.0 - float(ratio)
     r1, g1, b1 = (c1 >> 16) & 0xFF, (c1 >> 8) & 0xFF, c1 & 0xFF
     r2, g2, b2 = (c2 >> 16) & 0xFF, (c2 >> 8) & 0xFF, c2 & 0xFF
@@ -763,6 +768,9 @@ class ReactionSendHook:
                 auto_archive_replied = self.plugin.get_setting("auto_archive_replied", False)
                 if auto_archive_replied:
                     _run_archiving(account, auto_archive, auto_archive_replied)
+                    run_on_ui_thread(self.plugin._sync_to_dex, 0)
+                    run_on_ui_thread(self.plugin._update_nav_badge, 0)
+                    self.plugin._update_all_pills()
             except:
                 pass
         except:
@@ -1711,6 +1719,14 @@ class NotificationCenterPlugin(BasePlugin):
         if self.get_setting("show_in_navbar", True):
             self._inject_nav_button_now()
         self._push_dex_settings()
+        try:
+            _acc = UserConfig.selectedAccount
+            _aa = self.get_setting("auto_archive", True)
+            _aar = self.get_setting("auto_archive_replied", False)
+            if _aa or _aar:
+                _run_archiving(_acc, _aa, _aar)
+        except Exception:
+            pass
         self._sync_to_dex()
 
     # ---- dex bridge (chat-style screen) ----
@@ -1805,6 +1821,15 @@ class NotificationCenterPlugin(BasePlugin):
             self.log(f"NC: dex data changed failed: {e}")
 
     def _open_dex_screen(self):
+        try:
+            account = UserConfig.selectedAccount
+            auto_archive = self.get_setting("auto_archive", True)
+            auto_archive_replied = self.get_setting("auto_archive_replied", False)
+            if auto_archive or auto_archive_replied:
+                _run_archiving(account, auto_archive, auto_archive_replied)
+        except Exception:
+            pass
+        self._sync_to_dex()
         if self._bridge is not None and self._bridge.loaded:
             self._bridge.call("openScreen")
         else:
@@ -1964,6 +1989,9 @@ class NotificationCenterPlugin(BasePlugin):
                 auto_archive_replied = self.get_setting("auto_archive_replied", False)
                 if auto_archive_replied:
                     _run_archiving(account, auto_archive, auto_archive_replied)
+                    run_on_ui_thread(self._sync_to_dex, 0)
+                    run_on_ui_thread(self._update_nav_badge, 0)
+                    self._update_all_pills()
             except:
                 pass
         except:
@@ -2688,6 +2716,38 @@ class NotificationCenterPlugin(BasePlugin):
         outer.setPadding(dp(12), dp(10), dp(10), dp(10))
         outer.setBackground(_m3_shape(pal.surfaceContainer, 16, 16))
 
+        cached_mo = None
+        try:
+            account = UserConfig.selectedAccount
+            mc = MessagesController.getInstance(account)
+            from_id = int(item.get("from_id", 0) or 0)
+            dialog_id = int(item.get("dialog_id", 0) or 0)
+            msg_id = int(item.get("msg_id", 0) or 0)
+            if self._bridge is not None and self._bridge.loaded and msg_id:
+                jlong_did = jclass("java.lang.Long").valueOf(dialog_id)
+                cached_mo = self._bridge.call("getCachedMessageObject", jint(account), jlong_did, jint(msg_id))
+        except Exception:
+            cached_mo = None
+
+        try:
+            account = UserConfig.selectedAccount
+            mc = MessagesController.getInstance(account)
+            from_id = int(item.get("from_id", 0) or 0)
+            avatar_view = BackupImageView(context)
+            avatar_view.setRoundRadius(dp(18))
+            avatar_drawable = AvatarDrawable()
+            peer = mc.getUser(from_id) if from_id > 0 else (mc.getChat(-from_id) if from_id < 0 else None)
+            if peer is not None:
+                avatar_drawable.setInfo(account, peer)
+                avatar_view.setForUserOrChat(peer, avatar_drawable)
+            else:
+                sname = item.get("sender_name", "") or ""
+                avatar_drawable.setInfo(from_id, sname, "")
+                avatar_view.setImageDrawable(avatar_drawable)
+            outer.addView(avatar_view, LayoutHelper.createLinear(36, 36, Gravity.TOP, 0, 2, 10, 0))
+        except Exception:
+            pass
+
         text_col = LinearLayout(context)
         text_col.setOrientation(LinearLayout.VERTICAL)
 
@@ -2695,18 +2755,14 @@ class NotificationCenterPlugin(BasePlugin):
         top_row.setOrientation(LinearLayout.HORIZONTAL)
         top_row.setGravity(Gravity.CENTER_VERTICAL)
 
-        type_pill = TextView(context)
-        type_pill.setText("@" if item.get("type") == "mention" else "↩")
-        type_pill.setTextColor(pal.onPrimaryContainer)
-        type_pill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5)
-        type_pill.setTypeface(Typeface.DEFAULT_BOLD)
-        type_pill.setGravity(Gravity.CENTER)
-        type_pill.setPadding(dp(6), dp(1), dp(6), dp(1))
-        type_pill.setBackground(_m3_shape(pal.primaryContainer, 999, 999))
-        top_row.addView(type_pill, LayoutHelper.createLinear(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL, 0, 0, 6, 0))
-
         sender_tv = TextView(context)
-        sender_tv.setText(item.get("sender_name", self._t("unknown")))
+        sender_name = item.get("sender_name", self._t("unknown"))
+        try:
+            Emoji = jclass("org.telegram.messenger.Emoji")
+            sender_name = Emoji.replaceEmoji(sender_name, sender_tv.getPaint().getFontMetricsInt(), False)
+        except Exception:
+            pass
+        sender_tv.setText(sender_name)
         sender_tv.setTextColor(pal.primary)
         sender_tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13)
         sender_tv.setTypeface(Typeface.DEFAULT_BOLD)
@@ -2722,14 +2778,62 @@ class NotificationCenterPlugin(BasePlugin):
 
         text_col.addView(top_row, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT))
 
-        msg_tv = TextView(context)
+        sticker_shown = False
+        if cached_mo is not None:
+            try:
+                is_sticker = bool(cached_mo.isSticker()) or bool(cached_mo.isAnimatedSticker())
+                if is_sticker:
+                    doc = cached_mo.getDocument()
+                    if doc is not None:
+                        ImageLocation = jclass("org.telegram.messenger.ImageLocation")
+                        FileLoader = jclass("org.telegram.messenger.FileLoader")
+                        sticker_view = BackupImageView(context)
+                        thumb = FileLoader.getClosestPhotoSizeWithSize(doc.thumbs, 90) if doc.thumbs is not None else None
+                        thumb_loc = ImageLocation.getForDocument(thumb, doc) if thumb is not None else None
+                        sticker_view.setImage(ImageLocation.getForDocument(doc), "100_100", thumb_loc, "100_100", 0, cached_mo)
+                        text_col.addView(sticker_view, LayoutHelper.createLinear(88, 88, 0, 6, 0, 2))
+                        sticker_shown = True
+                else:
+                    thumbs = getattr(cached_mo, "photoThumbs", None)
+                    photo_obj = getattr(cached_mo, "photoThumbsObject", None)
+                    if thumbs is not None and photo_obj is not None and thumbs.size() > 0:
+                        ImageLocation = jclass("org.telegram.messenger.ImageLocation")
+                        FileLoader = jclass("org.telegram.messenger.FileLoader")
+                        thumb = FileLoader.getClosestPhotoSizeWithSize(thumbs, 120)
+                        if thumb is not None:
+                            loc = ImageLocation.getForObject(thumb, photo_obj)
+                            if loc is not None:
+                                media_view = BackupImageView(context)
+                                media_view.setRoundRadius(dp(8))
+                                media_view.setImage(loc, "100_100", None, cached_mo)
+                                text_col.addView(media_view, LayoutHelper.createLinear(72, 72, 0, 6, 0, 2))
+            except Exception:
+                pass
+
         text = item.get("text", "")
-        msg_tv.setText(text if text else self._t("media_placeholder"))
-        msg_tv.setTextColor(pal.onSurface)
-        msg_tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14)
-        msg_tv.setMaxLines(3)
-        msg_tv.setEllipsize(TextUtils.TruncateAt.END)
-        text_col.addView(msg_tv, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT, 0, 4, 0, 0))
+        if not (sticker_shown and not text):
+            msg_tv = TextView(context)
+            display_text = None
+            if cached_mo is not None:
+                try:
+                    mt = getattr(cached_mo, "messageText", None)
+                    if mt is not None and len(str(mt)) > 0:
+                        display_text = mt
+                except Exception:
+                    pass
+            if display_text is None:
+                display_text = text if text else self._t("media_placeholder")
+                try:
+                    Emoji = jclass("org.telegram.messenger.Emoji")
+                    display_text = Emoji.replaceEmoji(display_text, msg_tv.getPaint().getFontMetricsInt(), False)
+                except Exception:
+                    pass
+            msg_tv.setText(display_text)
+            msg_tv.setTextColor(pal.onSurface)
+            msg_tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14)
+            msg_tv.setMaxLines(3)
+            msg_tv.setEllipsize(TextUtils.TruncateAt.END)
+            text_col.addView(msg_tv, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT, 0, 4, 0, 0))
 
         outer.addView(text_col, LayoutHelper.createLinear(0, WRAP_CONTENT, 1.0))
 
@@ -2852,6 +2956,12 @@ class NotificationCenterPlugin(BasePlugin):
             auto_archive_replied = plugin.get_setting("auto_archive_replied", False)
             if auto_archive or auto_archive_replied:
                 _run_archiving(account, auto_archive, auto_archive_replied)
+            plugin._sync_to_dex()
+            try:
+                if plugin._bridge is not None and plugin._bridge.loaded:
+                    plugin._bridge.call("fetchMissing", jint(account))
+            except Exception:
+                pass
 
             with _lock:
                 notifs = _load_notifications(account)

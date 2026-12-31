@@ -232,32 +232,22 @@ public class UnansweredFragment extends BaseFragment implements MentionStore.Lis
             if (sharedResources == null) {
                 sharedResources = new ChatMessageSharedResources(context);
             }
+            FrameLayout container = new FrameLayout(context);
+            container.setLayoutParams(new RecyclerView.LayoutParams(MP, WC));
+
             ChatMessageCell cell = new ChatMessageCell(context, currentAccount, true, sharedResources, null);
-            // The cell reserves space for the sender avatar but draws none in
-            // a standalone context (its avatar path is tied to ChatActivity),
-            // and its onLayout never lays out child views - so a child view
-            // is positioned manually on every cell layout.
+            container.addView(cell, LayoutHelper.createFrame(MP, WC));
+
             final BackupImageView avatarView = new BackupImageView(context);
             avatarView.setRoundRadius(AndroidUtilities.dp(21));
             avatarView.setEnabled(false);
             avatarView.setClickable(false);
-            cell.addView(avatarView, new FrameLayout.LayoutParams(AndroidUtilities.dp(42), AndroidUtilities.dp(42)));
-            cell.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) ->
-                    layoutAvatar(avatarView));
-            layoutAvatar(avatarView);
-            CellHolder holder = new CellHolder(cell);
+            container.addView(avatarView, LayoutHelper.createFrame(42, 42, Gravity.LEFT | Gravity.BOTTOM, 9, 0, 0, 4));
+
+            CellHolder holder = new CellHolder(container);
+            holder.cell = cell;
             holder.avatarView = avatarView;
             return holder;
-        }
-
-        private void layoutAvatar(BackupImageView avatarView) {
-            int size = AndroidUtilities.dp(42);
-            int left = AndroidUtilities.dp(9);
-            int top = AndroidUtilities.dp(2);
-            if (avatarView.getLeft() != left || avatarView.getTop() != top
-                    || avatarView.getRight() != left + size || avatarView.getBottom() != top + size) {
-                avatarView.layout(left, top, left + size, top + size);
-            }
         }
 
         @Override
@@ -265,14 +255,12 @@ public class UnansweredFragment extends BaseFragment implements MentionStore.Lis
             MentionStore.Item item = items.get(position);
             CellHolder cellHolder = (CellHolder) holder;
             MessageObject mo = MentionStore.getObjectOrSynthetic(currentAccount, item);
-            if (mo != null) {
-                ChatMessageCell cell = (ChatMessageCell) holder.itemView;
+            if (mo != null && cellHolder.cell != null) {
                 mo.forceAvatar = true;
-                cell.isChat = true;
-                cell.isAvatarVisible = true;
-                cell.setMessageObject(mo, null, false, false, true, true);
+                cellHolder.cell.isChat = true;
+                cellHolder.cell.isAvatarVisible = true;
+                cellHolder.cell.setMessageObject(mo, null, false, false, true, true);
             }
-            layoutAvatar(cellHolder.avatarView);
             bindAvatar(cellHolder.avatarView, item);
         }
 
@@ -319,6 +307,7 @@ public class UnansweredFragment extends BaseFragment implements MentionStore.Lis
     }
 
     static class CellHolder extends RecyclerListView.Holder {
+        ChatMessageCell cell;
         BackupImageView avatarView;
 
         CellHolder(View itemView) {
