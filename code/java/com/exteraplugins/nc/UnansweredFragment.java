@@ -83,13 +83,27 @@ public class UnansweredFragment extends BaseFragment implements MentionStore.Lis
         super.onFragmentDestroy();
     }
 
+    private static int resDrawable(Context ctx, String name) {
+        if (ctx != null) {
+            try {
+                int id = ctx.getResources().getIdentifier(name, "drawable", ctx.getPackageName());
+                if (id != 0) return id;
+            } catch (Throwable ignored) {}
+        }
+        try {
+            return Class.forName("org.telegram.messenger.R$drawable").getField(name).getInt(null);
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
     @Override
     public View createView(Context context) {
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        actionBar.setBackButtonImage(resDrawable(context, "ic_ab_back"));
         actionBar.setTitle(Main.Loc.get(Main.Loc.TAB_TITLE));
         ActionBarMenu menu = actionBar.createMenu();
         if (menu.getItem(MENU_CLEAR_ID) == null) {
-            menu.addItem(MENU_CLEAR_ID, R.drawable.msg_delete);
+            menu.addItem(MENU_CLEAR_ID, resDrawable(context, "msg_delete"));
         }
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
@@ -269,15 +283,19 @@ public class UnansweredFragment extends BaseFragment implements MentionStore.Lis
                 MessagesController mc = MessagesController.getInstance(currentAccount);
                 TLObject peer = null;
                 if (item.senderId > 0) {
-                    peer = mc.getUser(item.senderId);
+                    Object u = MentionStore.getUserCompat(mc, item.senderId);
+                    if (u instanceof TLObject) peer = (TLObject) u;
                 } else if (item.senderId < 0) {
-                    peer = mc.getChat(-item.senderId);
+                    Object c = MentionStore.getChatCompat(mc, -item.senderId);
+                    if (c instanceof TLObject) peer = (TLObject) c;
                 }
                 if (peer == null) {
                     if (item.dialogId > 0) {
-                        peer = mc.getUser(item.dialogId);
+                        Object u = MentionStore.getUserCompat(mc, item.dialogId);
+                        if (u instanceof TLObject) peer = (TLObject) u;
                     } else {
-                        peer = mc.getChat(-item.dialogId);
+                        Object c = MentionStore.getChatCompat(mc, -item.dialogId);
+                        if (c instanceof TLObject) peer = (TLObject) c;
                     }
                 }
                 if (peer != null) {

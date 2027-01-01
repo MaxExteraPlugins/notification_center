@@ -1,3 +1,13 @@
+## v5.1.10
+• убрано предупреждение `Deprecated TL class` для `TL_contacts_resolveUsername` в Python-части на exteraGram 13.5.0 (`TLMethod_contacts_resolveUsername` с fallback)
+
+## v5.1.9
+• исправлен `NoSuchMethodError` на `MessagesController.getChat` / `getUser` в exteraGram / AyuGram 13.5.0 при открытии экрана уведомлений (заменены прямые вызовы на рефлексию)
+• исправлена передача `id` в `TLMethod_*_getMessages` (`TLGen_InputMessage_inputMessageID`) на 13.5.0
+
+## v5.1.8
+• добавлена совместимость с exteraGram / AyuGram 13.5.0 (убраны прямые ссылки на `TLRPC.*` и `R.drawable`, добавлен универсальный `sendRequest` и fallback на `org.telegram.tlgen.*`)
+
 ## v5.1.7
 • убран лишний значок «@» / «↩» в строках центра уведомлений для более компактного вида
 
